@@ -54,6 +54,7 @@ public final class CarName {
             if (context == null) return mapsName;
             rememberMapsName(context, mapsName);
             String name = SafeMode.on(context, SafeMode.SEND_TO_CAR) ? storedName(context) : null;
+            if (name == null && SafeMode.on(context, SafeMode.SEND_TO_CAR)) name = sanitize(defaultName());
             String logged = name == null ? "maps:" + mapsName : "own:" + name.length();
             if (!logged.equals(lastLogged)) {
                 lastLogged = logged;
@@ -68,6 +69,14 @@ public final class CarName {
             ReportLog.w(TAG, "car name left to Maps", error);
             return mapsName;
         }
+    }
+
+    /**
+     * The car name chosen with the Send to car patch's "Car name" option, or null for Maps' own. Replaced by
+     * the patch; used when no name is set in Settings (API 29 builds may have no Settings rows to set one).
+     */
+    public static String defaultName() {
+        return null;
     }
 
     /**
