@@ -7,6 +7,7 @@ import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
+import app.morphe.patcher.patch.stringOption
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patcher.util.smali.ExternalLabel
@@ -103,18 +104,33 @@ private val pushReceiverPatch = resourcePatch {
     }
 }
 
+// The car's name in phone Maps when none is set in Maps' Settings (API 29 builds may have no Settings rows).
+private val carNameOption = stringOption(
+    key = "carName",
+    default = "Omoda 5",
+    values = mapOf("Maps' own (make and model)" to "", "Omoda 5" to "Omoda 5"),
+    title = "Car name",
+    description = "The car's name in phone Maps (Send to car list, vehicle chip) unless one is set in Maps' " +
+        "Settings. Empty: Maps' own, from the head unit's make and model (\"Toy Vehicle\" on some units). Up to " +
+        "30 characters, no quotes or backslashes.",
+    required = false,
+)
+
 @Suppress("unused")
 val sendToCarPatch = bytecodePatch(
     name = "Send to car",
     description = "Lets phone Maps send a trip to the head unit through MicroG-RE (push routes, the notification " +
         "service identity and maps.app.goo.gl links). Adds a Send to car row in Settings: a status check and the " +
-        "car's name in phone Maps (default \"Vehicle 1\").",
+        "car's name in phone Maps (the Car name option, \"Omoda 5\" by default).",
     default = true,
 ) {
     compatibleWith(compatibility)
     dependsOn(automotiveMicroGPatch, pushReceiverPatch)
 
+    carNameOption()
+
     execute {
+        setDefaultCarName(carNameOption.value)
         routePushStrings()
         logPushArrivals()
         useOriginalPackageForChime()
@@ -124,6 +140,27 @@ val sendToCarPatch = bytecodePatch(
         IncludedFeatures.settingsRows += CAR_NAME_CLASS
         IncludedFeatures.features += "send_to_car"
     }
+}
+
+// CarName.defaultName() returns null in the extension; with the option set it returns that name instead.
+private fun BytecodePatchContext.setDefaultCarName(value: String?) {
+    val name = value?.replace(Regex("[\\s\\p{Z}]+"), " ")?.trim().orEmpty()
+    if (name.isEmpty()) return
+    if (name.codePointCount(0, name.length) > 30) throw PatchException("Car name must have at most 30 characters")
+    if (name.any { it == '"' || it == '\\' || Character.isISOControl(it) }) {
+        throw PatchException("Car name must not contain quotes, backslashes or control characters")
+    }
+    val method = mutableClassDefBy(CAR_NAME_CLASS).methods.singleOrNull {
+        it.name == "defaultName" && it.parameterTypes.isEmpty() && it.returnType == STRING
+    } ?: throw PatchException("CarName lacks defaultName")
+    method.addInstructions(
+        0,
+        """
+            const-string v0, "$name"
+            return-object v0
+        """.trimIndent(),
+    )
+    sendToCarLogger.info("Car name: default set by the patch option (${name.length} characters)")
 }
 
 private fun routePushActions(node: Node) {
