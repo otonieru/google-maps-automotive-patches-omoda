@@ -365,7 +365,7 @@ private fun BytecodePatchContext.expandSendToCarLinks(): String {
         throw PatchException("$site does not call the Maps URL handler $open itself")
     }
     // On the extension's path the block's registers carry other values to the merge point.
-    if (!mutable.deadFrom(call + 8, setOf(block.task, block.listenerRegister, block.failureRegister))) {
+    if (!mutable.deadFrom(block.end, setOf(block.task, block.listenerRegister, block.failureRegister))) {
         throw PatchException("Registers of the Dynamic Links block are still used after it in $site")
     }
 
@@ -383,7 +383,7 @@ private fun BytecodePatchContext.expandSendToCarLinks(): String {
             goto/16 :morphe_short_link_expanded
         """.trimIndent(),
         ExternalLabel("morphe_dynamic_link", code[call]),
-        ExternalLabel("morphe_short_link_expanded", code[call + 8]),
+        ExternalLabel("morphe_short_link_expanded", code[block.end]),
     )
     sendToCarLogger.info(
         "Send to car links: $site at $call (getDynamicLink $getter, pattern $pattern), " +
@@ -608,6 +608,8 @@ private fun BytecodePatchContext.shortLinkPatternField(): FieldReference {
 }
 
 private class DynamicLinkBlock(
+    /** The first instruction after the block (the failure listener's add). */
+    val end: Int,
     val processor: Int,
     val intent: Int,
     val referrer: Int,
@@ -617,8 +619,8 @@ private class DynamicLinkBlock(
     val failureRegister: Int,
 )
 
-// The provider read, getDynamicLink(intent), new SuccessListener(processor, intent, uri, int),
-// addOnSuccessListener, new FailureListener, addOnFailureListener; the short-link Pattern is the last one
+// The provider read, getDynamicLink(intent), new SuccessListener(processor, intent, uri[, int]),
+// addOnSuccessListener, new FailureListener (26.03: with a const/4 argument), addOnFailureListener; the short-link Pattern is the last one
 // read before. Nothing in it may be a branch target and the registers must fit the inserted code.
 private fun dynamicLinkBlock(
     code: List<BuilderInstruction>,
@@ -628,7 +630,11 @@ private fun dynamicLinkBlock(
     processor: String,
 ): DynamicLinkBlock? {
     if (call < 1 || call + 8 > code.lastIndex) return null
-    if ((call..call + 7).any { code[it].location.labels.isNotEmpty() }) return null
+    // 26.10: new Failure; invoke-direct <init>. 26.03: new Failure; const/4 (its int argument); invoke-direct <init>.
+    val failureArgument = if (code[call + 6].opcode == Opcode.CONST_4) 1 else 0
+    val end = call + 8 + failureArgument
+    if (end > code.lastIndex) return null
+    if ((call until end).any { code[it].location.labels.isNotEmpty() }) return null
     val lastPattern = (call - 1 downTo maxOf(0, call - 40)).firstOrNull {
         code[it].opcode == Opcode.SGET_OBJECT && ((code[it] as ReferenceInstruction).reference as FieldReference).type == PATTERN
     } ?: return null
@@ -645,8 +651,8 @@ private fun dynamicLinkBlock(
     val initListener = code[call + 3] as? FiveRegisterInstruction ?: return null
     val addSuccess = code[call + 4] as? FiveRegisterInstruction ?: return null
     val newFailure = code[call + 5]
-    val initFailure = code[call + 6]
-    val addFailure = code[call + 7] as? FiveRegisterInstruction ?: return null
+    val initFailure = code[call + 6 + failureArgument]
+    val addFailure = code[call + 7 + failureArgument] as? FiveRegisterInstruction ?: return null
     if (result.opcode != Opcode.MOVE_RESULT_OBJECT || newListener.opcode != Opcode.NEW_INSTANCE ||
         initListener.opcode != Opcode.INVOKE_DIRECT || addSuccess.opcode != Opcode.INVOKE_VIRTUAL ||
         newFailure.opcode != Opcode.NEW_INSTANCE || initFailure.opcode != Opcode.INVOKE_DIRECT ||
@@ -655,9 +661,11 @@ private fun dynamicLinkBlock(
     val task = result.registerA()
     val listener = ((newListener as ReferenceInstruction).reference as TypeReference).type
     val listenerInit = (initListener as ReferenceInstruction).reference as MethodReference
+    // 26.10: (processor, Intent, Uri, int); 26.03 (API 29 builds): (processor, Intent, Uri).
+    val listenerParameters = listenerInit.parameterTypes.map { it.toString() }
     if (listenerInit.definingClass != listener || listenerInit.name != "<init>" ||
-        listenerInit.parameterTypes.map { it.toString() } != listOf(processor, INTENT, URI, "I") ||
-        initListener.registerCount != 5 || initListener.registerC != newListener.registerA() ||
+        (listenerParameters != listOf(processor, INTENT, URI, "I") && listenerParameters != listOf(processor, INTENT, URI)) ||
+        initListener.registerCount != listenerParameters.size + 1 || initListener.registerC != newListener.registerA() ||
         initListener.registerE != intent
     ) return null
     for (add in listOf(addSuccess, addFailure)) {
@@ -668,6 +676,7 @@ private fun dynamicLinkBlock(
     }
     if (addSuccess.registerD != newListener.registerA() || addFailure.registerD != newFailure.registerA()) return null
     val block = DynamicLinkBlock(
+        end = end,
         processor = initListener.registerD,
         intent = intent,
         referrer = initListener.registerF,
