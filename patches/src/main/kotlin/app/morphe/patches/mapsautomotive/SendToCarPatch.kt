@@ -311,12 +311,17 @@ private fun BytecodePatchContext.logTripPushes(helper: String) {
     }
     if (code[0].location.labels.isNotEmpty()) throw PatchException("The start of ${handler.key()} is a branch target")
     val flags = shows.map { index ->
-        // Inserted code before a branch target would be skipped by that branch.
-        if (code[index].location.labels.isNotEmpty()) throw PatchException("The show call at $index in ${handler.key()} is a branch target")
         val call = code[index] as? FiveRegisterInstruction
             ?: throw PatchException("Unexpected show call at $index in ${handler.key()}")
         if (call.registerCount != 3) throw PatchException("Unexpected show call at $index in ${handler.key()}")
-        index to call.registerE
+        // Inserted code before a branch target would be skipped by that branch. In 26.03 the "now" call is
+        // one, so the log goes right after it there (the call leaves its boolean register unchanged).
+        val at = when {
+            code[index].location.labels.isEmpty() -> index
+            code.getOrNull(index + 1)?.location?.labels?.isEmpty() == true -> index + 1
+            else -> throw PatchException("The show call at $index in ${handler.key()} and the one after are branch targets")
+        }
+        at to call.registerE
     }
     // From the last, so the earlier indices stay valid.
     flags.sortedByDescending { it.first }.forEach { (index, flag) ->
@@ -419,6 +424,7 @@ private fun BytecodePatchContext.useCarName() {
     val vehicleReads = code.take(literal).filter { it.opcode == Opcode.INVOKE_INTERFACE }
         .mapNotNull { (it as ReferenceInstruction).reference as? MethodReference }
         .filter { it.parameterTypes.isEmpty() && it.returnType == STRING }
+        .distinctBy { it.key() }   // 26.03 reads the model several times
     if (vehicleReads.size != 2 || vehicleReads[0].definingClass != vehicleReads[1].definingClass ||
         vehicleReads[0].name == vehicleReads[1].name
     ) throw PatchException("Expected the make and model reads before \"$FALLBACK_VEHICLE_NAME\" in $site, found ${vehicleReads.map { it.key() }}")
@@ -506,10 +512,12 @@ private fun BytecodePatchContext.sentTripClear(processor: String, site: Method):
         ?: throw PatchException("Expected one sent-trip clear in $processor's observers, found ${found.map { it.second.key() }}")
     // The helper is the one the processor asks about the intent (its send-to-car type) before Dynamic Links.
     if (site.implementation!!.instructions.none { instruction ->
-            instruction.opcode == Opcode.INVOKE_VIRTUAL && (instruction as ReferenceInstruction).reference.let {
-                it is MethodReference && it.definingClass == helper.type &&
-                    it.parameterTypes.map { type -> type.toString() } == listOf(INTENT)
-            }
+            // 26.10 asks the helper instance; 26.03 calls a static helper method of the same class.
+            (instruction.opcode == Opcode.INVOKE_VIRTUAL || instruction.opcode == Opcode.INVOKE_STATIC) &&
+                (instruction as ReferenceInstruction).reference.let {
+                    it is MethodReference && it.definingClass == helper.type &&
+                        it.parameterTypes.map { type -> type.toString() } == listOf(INTENT)
+                }
         }
     ) throw PatchException("$site does not ask ${helper.type} about the intent")
     return helper to clear
