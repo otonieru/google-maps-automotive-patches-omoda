@@ -15,7 +15,8 @@ import java.util.Locale;
 import app.morphe.extension.shared.Utils;
 
 /**
- * The app's language, chosen in Maps' Settings (row "Language"): the system's (the default), English or Thai.
+ * The app's language, chosen in Maps' Settings (row "Language"): the system's (the default), English, Thai or
+ * Bahasa Indonesia.
  * <p>
  * Maps follows the head unit's language, and a head unit offers few. The chosen language goes into the
  * configuration override that carries the UI density ({@link UiDensityPatch#wrap}), so the Application and each
@@ -36,7 +37,7 @@ public final class AppLanguage {
     private static final String PREFERENCES = "morphe_language", KEY_LANGUAGE = "language";
     /** No override. */
     static final String SYSTEM = "system";
-    private static final String[] CHOICES = {SYSTEM, "en", "th"};
+    private static final String[] CHOICES = {SYSTEM, "en", "th", "id"};
     /**
      * Read again when another process changed the file: the report screen's process outlives a restart of Maps.
      * The mode is deprecated, but getSharedPreferences still checks the file for a change with it.
@@ -218,6 +219,9 @@ public final class AppLanguage {
 
     // The chosen language with the system's region: units and formats that follow the region stay as they were.
     private static Locale localeOf(String language, Locale system) {
+        // Bahasa Indonesia always with Indonesia as the region, so Maps picks the id-ID voice and formats
+        // (the head unit is often set to English (US)). Java writes the language as "in"; Maps' resources match it.
+        if ("id".equals(language)) return new Locale("id", "ID");
         return new Locale(language, system == null ? "" : system.getCountry());
     }
 
@@ -348,6 +352,7 @@ public final class AppLanguage {
     private static String choiceLabel(Context context, String language) {
         if ("en".equals(language)) return "English";
         if ("th".equals(language)) return "ไทย";
+        if ("id".equals(language)) return "Bahasa Indonesia";
         Locale system = system(context);
         String name = system == null ? "" : system.getDisplayLanguage(system);
         String label = UiDensityPatch.isThai(context) ? "ตามระบบ" : "System";
