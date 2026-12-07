@@ -14,6 +14,9 @@ import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import java.util.logging.Logger
@@ -46,7 +49,28 @@ private class AboutRow(
     val builderRegister: Int,
     val add: MethodReference,
     val addOpcode: Opcode,
+    // 26.03 (API 29 input): the text row takes five arguments, (title, click, subtitle, VE, description), passed
+    // with invoke-direct/range; [rangeStart] is the first register of About's own range, free at [start].
+    val fiveArgs: Boolean = false,
+    val rangeStart: Int = -1,
 )
+
+// The argument registers of an invoke, "this" first, for both the 35c and the range form.
+private fun Instruction.invokeRegisters(): List<Int> = when (this) {
+    is FiveRegisterInstruction -> listOf(registerC, registerD, registerE, registerF, registerG).take(registerCount)
+    is RegisterRangeInstruction -> (startRegister until startRegister + registerCount).toList()
+    else -> emptyList()
+}
+
+// Whether the instruction reads [register] (invoke arguments and the usual one/two/three-register sources).
+private fun Instruction.reads(register: Int): Boolean = when {
+    this is FiveRegisterInstruction || this is RegisterRangeInstruction -> register in invokeRegisters()
+    this is ThreeRegisterInstruction -> registerB == register || registerC == register ||
+        (!opcode.setsRegister() && registerA == register)
+    this is TwoRegisterInstruction -> registerB == register || (!opcode.setsRegister() && registerA == register)
+    this is OneRegisterInstruction -> !opcode.setsRegister() && registerA == register
+    else -> false
+}
 
 private fun Instruction.writes(register: Int) =
     opcode.setsRegister() && (this as OneRegisterInstruction).registerA == register
@@ -74,26 +98,56 @@ private fun aboutRow(method: Method, aboutTitle: Long): AboutRow {
     val window = start until minOf(instructions.size, start + 30)
     val rowIndex = window.firstOrNull { index ->
         val reference = instructions[index].methodReference()
-        instructions[index].opcode == Opcode.INVOKE_DIRECT && reference?.name == "<init>" &&
+        instructions[index].opcode in setOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE) && reference?.name == "<init>" &&
             reference.parameters().let {
-                it.size == 4 && it[0] == CHAR_SEQUENCE && it[1] == RUNNABLE && it[3] == CHAR_SEQUENCE
+                (it.size == 4 && it[0] == CHAR_SEQUENCE && it[1] == RUNNABLE && it[3] == CHAR_SEQUENCE) ||
+                    (it.size == 5 && it[0] == CHAR_SEQUENCE && it[1] == RUNNABLE && it[2] == CHAR_SEQUENCE &&
+                        it[4] == CHAR_SEQUENCE)
             }
     } ?: unexpected("no text row")
-    val rowCall = instructions[rowIndex] as FiveRegisterInstruction
+    val rowCall = instructions[rowIndex]
     val rowInit = rowCall.methodReference()!!
-    val veWrite = (rowIndex - 1 downTo start).firstOrNull { instructions[it].writes(rowCall.registerF) }
+    val fiveArgs = rowInit.parameterTypes.size == 5
+    val rowRegisters = rowCall.invokeRegisters()
+    val veParameter = if (fiveArgs) 3 else 2
+    val veRegister = rowRegisters[1 + veParameter]
+    val veWrite = (rowIndex - 1 downTo start).firstOrNull { instructions[it].writes(veRegister) }
         ?: unexpected("VE not set")
     val veField = (instructions[veWrite] as? ReferenceInstruction)?.reference as? FieldReference
-    if (instructions[veWrite].opcode != Opcode.SGET_OBJECT || veField?.type != rowInit.parameters()[2]) {
+    if (instructions[veWrite].opcode != Opcode.SGET_OBJECT || veField?.type != rowInit.parameters()[veParameter]) {
         unexpected("VE is not a static field of the row's VE type")
     }
+    // 26.03: the added rows reuse About's own consecutive range. Each of its registers must be written in About's
+    // block before it is read, so none holds anything at About's start.
+    val rangeStart = if (rowCall is RegisterRangeInstruction) {
+        rowRegisters.forEach { register ->
+            val firstUse = (start + 2 until rowIndex).firstOrNull {
+                instructions[it].writes(register) || instructions[it].reads(register)
+            }
+            if (firstUse == null || instructions[firstUse].reads(register)) {
+                unexpected("row register v$register is not free at About's start")
+            }
+        }
+        rowCall.startRegister
+    } else {
+        if (fiveArgs) unexpected("five-argument row without a register range")
+        -1
+    }
+    val rowThis = rowRegisters[0]
+    // The row object may be copied to another register before it goes into the list item (26.03).
+    val rowCopies = mutableSetOf(rowThis)
 
     // The list item: new Item(<int kind>, row).
     val itemIndex = (rowIndex + 1 until minOf(instructions.size, rowIndex + 6)).firstOrNull { index ->
-        val reference = instructions[index].methodReference()
-        instructions[index].opcode == Opcode.INVOKE_DIRECT && reference?.name == "<init>" &&
+        val instruction = instructions[index]
+        if (instruction.opcode == Opcode.MOVE_OBJECT || instruction.opcode == Opcode.MOVE_OBJECT_FROM16) {
+            val move = instruction as TwoRegisterInstruction
+            if (move.registerB in rowCopies) rowCopies += move.registerA
+        }
+        val reference = instruction.methodReference()
+        instruction.opcode == Opcode.INVOKE_DIRECT && reference?.name == "<init>" &&
             reference.parameters().size == 2 && reference.parameters()[0] == "I" &&
-            (instructions[index] as FiveRegisterInstruction).registerE == rowCall.registerC
+            (instruction as FiveRegisterInstruction).registerE in rowCopies
     } ?: unexpected("row not wrapped in a list item")
     val itemCall = instructions[itemIndex] as FiveRegisterInstruction
     val kindWrite = (itemIndex - 1 downTo rowIndex + 1).firstOrNull { instructions[it].writes(itemCall.registerD) }
@@ -118,7 +172,7 @@ private fun aboutRow(method: Method, aboutTitle: Long): AboutRow {
 
     return AboutRow(
         start, addIndex, getString.registerC, rowInit, veField, itemCall.methodReference()!!, itemKind,
-        addCall.registerC, add, addCall.opcode,
+        addCall.registerC, add, addCall.opcode, fiveArgs, rangeStart,
     )
 }
 
@@ -163,7 +217,8 @@ internal fun BytecodePatchContext.addSettingsRows(settingsRowClasses: List<Strin
         method.implementation!!.registerCount - sizes.sum() + sizes.take(viewGroupIndex).sum()
     }
 
-    val excluded = listOfNotNull(about.contextRegister, about.builderRegister, viewGroupRegister).toIntArray()
+    val rangeRegisters = if (about.fiveArgs) (about.rangeStart until about.rangeStart + 6).toList() else emptyList()
+    val excluded = (listOfNotNull(about.contextRegister, about.builderRegister, viewGroupRegister) + rangeRegisters).toIntArray()
     val needed = 5 + listOf(about.contextRegister, about.builderRegister).count { it >= 16 }
     val free = method.getFreeRegisterProvider(insertAt, needed, *excluded)
     val title = free.getFreeRegister4Bit()
@@ -197,9 +252,22 @@ internal fun BytecodePatchContext.addSettingsRows(settingsRowClasses: List<Strin
                         "Landroid/content/Context;Landroid/view/View;)Ljava/lang/Runnable;",
                 )
                 appendLine("move-result-object v$action")
-                appendLine("sget-object v$value, ${about.veField}")
-                appendLine("new-instance v$row, ${about.rowInit.definingClass}")
-                appendLine("invoke-direct { v$row, v$title, v$action, v$value, v$summary }, ${about.rowInit}")
+                if (about.fiveArgs) {
+                    // 26.03: new Row(title, click, subtitle, VE, description = title) in About's own range.
+                    val r = about.rangeStart
+                    appendLine("new-instance v$r, ${about.rowInit.definingClass}")
+                    appendLine("move-object/from16 v${r + 1}, v$title")
+                    appendLine("move-object/from16 v${r + 2}, v$action")
+                    appendLine("move-object/from16 v${r + 3}, v$summary")
+                    appendLine("sget-object v${r + 4}, ${about.veField}")
+                    appendLine("move-object/from16 v${r + 5}, v$title")
+                    appendLine("invoke-direct/range { v$r .. v${r + 5} }, ${about.rowInit}")
+                    appendLine("move-object/from16 v$row, v$r")
+                } else {
+                    appendLine("sget-object v$value, ${about.veField}")
+                    appendLine("new-instance v$row, ${about.rowInit.definingClass}")
+                    appendLine("invoke-direct { v$row, v$title, v$action, v$value, v$summary }, ${about.rowInit}")
+                }
                 appendLine("new-instance v$title, ${about.itemInit.definingClass}")
                 appendLine("$kindConst v$summary, ${about.itemKind}")
                 appendLine("invoke-direct { v$title, v$summary, v$row }, ${about.itemInit}")
