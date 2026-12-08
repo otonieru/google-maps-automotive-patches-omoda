@@ -238,21 +238,21 @@ public final class UiDensityPatch {
 
     /** Injection point: the row title. */
     public static String getSettingsTitle(Context context) {
-        return isThai(context) ? "ขนาดการแสดงผล (UI density)" : "UI density";
+        return isIndonesian(context) ? "Ukuran tampilan (UI density)" : "UI density";
     }
 
     /** Injection point: the row subtitle, the current choice. */
     public static String getSettingsSummary(Context context) {
         if (!SafeMode.on(context, SafeMode.UI_DENSITY)) {
-            boolean thai = isThai(context);
-            return (thai ? "ใช้ขนาดของระบบชั่วคราว · สวิตช์ใน " : "System density for now · switch in ")
-                    + ReportPatch.reportPlace(context, thai);
+            boolean indo = isIndonesian(context);
+            return (indo ? "Sementara memakai ukuran sistem · sakelarnya di " : "System density for now · switch in ")
+                    + ReportPatch.reportPlace(context, indo);
         }
         String label = describedLabel(context, getTargetDensityDpi(context));
         // Settings shown on a display whose owner set its density (a launcher's): the choice does not apply there.
         int other = ownerDensity(context);
         if (other <= 0) return label;
-        return label + (isThai(context) ? " · จอนี้ใช้ " + other + " dpi ของจอเอง" : " · this screen uses its own " + other + " dpi");
+        return label + (isIndonesian(context) ? " · layar ini memakai " + other + " dpi-nya sendiri" : " · this screen uses its own " + other + " dpi");
     }
 
     /**
@@ -284,53 +284,54 @@ public final class UiDensityPatch {
                     dialog.dismiss();
                     if (CHOICES[which] != current) confirmRestart(host, CHOICES[which]);
                 })
-                .setNegativeButton(isThai(host) ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(isIndonesian(host) ? "Batal" : "Cancel", null)
                 .show();
     }
 
     // The density is applied when contexts are created, so the app restarts to use a new choice.
     private static void confirmRestart(Activity activity, int densityDpi) {
-        boolean thai = isThai(activity);
+        boolean indo = isIndonesian(activity);
         String label = choiceLabel(activity, densityDpi);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "Maps จะเริ่มใหม่เพื่อใช้ " + label + " การนำทางที่กำลังทำงานจะหยุด"
+                .setMessage(indo
+                        ? "Maps dimulai ulang untuk memakai " + label + ". Navigasi yang berjalan akan berhenti"
                         : "Maps restarts to use " + label + ". Active navigation stops.")
-                .setPositiveButton(thai ? "เริ่มใหม่" : "Restart", (dialog, which) -> {
+                .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
                     // commit, not apply: the process exits right after.
                     boolean saved = activity.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                             .edit().putInt(KEY_DENSITY_DPI, densityDpi).commit();
                     ReportLog.i(TAG, "UI density set to " + densityDpi + " (saved " + saved + "), restarting");
                     Utils.restartApp(activity);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
     private static String choiceLabel(Context context, int densityDpi) {
         if (densityDpi > 0) return densityDpi + " dpi";
         int system = Resources.getSystem().getConfiguration().densityDpi;
-        return (isThai(context) ? "ตามระบบ (" : "System (") + system + " dpi)";
+        return (isIndonesian(context) ? "Sistem (" : "System (") + system + " dpi)";
     }
 
     /** The label with what the choice does, for the chooser and the Settings row. */
     private static String describedLabel(Context context, int densityDpi) {
-        boolean thai = isThai(context);
+        boolean indo = isIndonesian(context);
         int dpi = densityDpi > 0 ? densityDpi : Resources.getSystem().getConfiguration().densityDpi;
-        String hint = densityDpi == defaultDensityDpi(context) ? (thai ? "ค่าเริ่มต้น" : "default")
-                : dpi > DEFAULT_DENSITY_DPI ? (thai ? "ใหญ่ขึ้น การ์ดอาจล้นเมื่อแบ่งจอ" : "larger, cards may not fit in split screen")
-                : dpi == CHOICES[CHOICES.length - 1] ? (thai ? "เล็กที่สุด" : "smallest")
-                : dpi < DEFAULT_DENSITY_DPI ? (thai ? "เล็กลง" : "smaller") : null;
+        String hint = densityDpi == defaultDensityDpi(context) ? (indo ? "bawaan" : "default")
+                : dpi > DEFAULT_DENSITY_DPI ? (indo ? "lebih besar, kartu bisa tidak muat saat layar dibagi" : "larger, cards may not fit in split screen")
+                : dpi == CHOICES[CHOICES.length - 1] ? (indo ? "paling kecil" : "smallest")
+                : dpi < DEFAULT_DENSITY_DPI ? (indo ? "lebih kecil" : "smaller") : null;
         return hint == null ? choiceLabel(context, densityDpi) : choiceLabel(context, densityDpi) + " · " + hint;
     }
 
     /** Whether the extension's own texts are Thai: the language chosen in Settings, else the context's. */
-    public static boolean isThai(Context context) {
-        Boolean chosen = AppLanguage.thai(context);
+    public static boolean isIndonesian(Context context) {
+        Boolean chosen = AppLanguage.indo(context);
         if (chosen != null) return chosen;
         try {
-            return "th".equals(context.getResources().getConfiguration().getLocales().get(0).getLanguage());
+            String language = context.getResources().getConfiguration().getLocales().get(0).getLanguage();
+            return "in".equals(language) || "id".equals(language);
         } catch (RuntimeException exception) {
             return false;
         }

@@ -39,7 +39,7 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Builds a problem report, schema 1: the app, MicroG-RE, the device (with its page size and car
- * platform from 0.1.2), the BYD model, BYD battery and window state (from the main process), safe mode
+ * platform from 0.1.2), the window state (from the main process), safe mode
  * and the feature switches, Maps Car's own logs of the last 3 days with the main process's logcat
  * warnings and errors ({@link StartLogcat}, from 0.1.2), up to three different crash files (with their
  * process's logcat warnings and errors from 0.1.1), an index of all crashes, on Android 11 and newer
@@ -65,7 +65,7 @@ final class ReportBuilder {
     // A cut crash file: its start and end with "\n…\n" between, 49,152 characters in all.
     private static final int CRASH_MAX_CHARS = 48 * 1024, CRASH_HEAD_CHARS = 40 * 1024,
             CRASH_TAIL_CHARS = CRASH_MAX_CHARS - CRASH_HEAD_CHARS - 3;
-    /** Room kept for the comment (2,000 characters, about 6 KB in Thai) and the consent. */
+    /** Room kept for the comment (2,000 characters, about 6 KB in non-Latin scripts) and the consent. */
     private static final int COMMENT_RESERVE_BYTES = 8 * 1024;
     private static final long LOG_WINDOW_MS = 3 * ReportStore.DAY_MS;
     private static final String PROVIDER_PACKAGE = "app.revanced.android.gms";
@@ -117,7 +117,7 @@ final class ReportBuilder {
         NativeCrashes.check(context, false);
         SafeMode.refresh(context);
         String crash = ReportStore.pendingCrash(context);
-        // The report screen's process holds no battery or window state; the main process's last one is used.
+        // The report screen's process holds no window state; the main process's last one is used.
         boolean reportProcess = SafeMode.isReportProcess();
         JSONObject snapshot = reportProcess ? ReportStore.snapshot(context) : null;
         JSONObject report = new JSONObject();
@@ -131,9 +131,6 @@ final class ReportBuilder {
                 .put("setup", setup(context))
                 .put("push", ReportDiagnostics.push(context))
                 .put("network", ReportDiagnostics.network(context))
-                .put("byd", orNull(BydBatteryPatch.reportByd(context)))
-                .put("battery", !SafeMode.included(SafeMode.BYD_BATTERY) ? JSONObject.NULL
-                        : reportProcess ? fromSnapshot(snapshot, "battery") : BydBatteryPatch.reportBattery(context))
                 .put("ui", reportProcess ? fromSnapshot(snapshot, "ui") : ui(context, screen))
                 .put("safe_mode", SafeMode.report(context))
                 .put("logs", logs(context))
@@ -152,7 +149,7 @@ final class ReportBuilder {
      * The body to queue: the draft with the redacted comment, the consent (now) and the redaction
      * counts. Null when it cannot fit without the comment or every crash.
      */
-    static byte[] finish(Draft draft, String comment, boolean thai) throws JSONException {
+    static byte[] finish(Draft draft, String comment, boolean indo) throws JSONException {
         JSONObject report = draft.report;
         String text = comment == null ? "" : comment.trim();
         if (text.codePointCount(0, text.length()) > MAX_COMMENT_CHARS) {
@@ -161,7 +158,7 @@ final class ReportBuilder {
         report.put("comment", text.isEmpty() ? JSONObject.NULL : draft.redactor.redact(text));
         report.put("consent", new JSONObject()
                 .put("text_version", CONSENT_TEXT_VERSION)
-                .put("language", thai ? "th" : "en")
+                .put("language", indo ? "id" : "en")
                 .put("accepted_at", formatUtc(System.currentTimeMillis())));
         JSONObject counts = new JSONObject();
         for (Map.Entry<String, Integer> count : draft.redactor.counts().entrySet()) {
@@ -213,7 +210,7 @@ final class ReportBuilder {
     }
 
     /**
-     * From the main process: its BYD battery and window state for reports built in the report screen's
+     * From the main process: its window state for reports built in the report screen's
      * process. At most once a minute, unless [now] (a window change, a new energy model or a setting chosen
      * in a dialog); written off the calling thread, one snapshot at a time, so the last one written holds
      * the latest state.
@@ -239,7 +236,6 @@ final class ReportBuilder {
             screen.densityDpi = WindowRefreshPatch.densityDpi;
             JSONObject snapshot = new JSONObject()
                     .put("at", System.currentTimeMillis())
-                    .put("battery", SafeMode.included(SafeMode.BYD_BATTERY) ? BydBatteryPatch.reportBattery(context) : JSONObject.NULL)
                     .put("ui", ui(context, screen));
             ReportStore.saveSnapshot(context, snapshot);
         } catch (JSONException | RuntimeException error) {
@@ -348,7 +344,7 @@ final class ReportBuilder {
     }
 
     /**
-     * The car platform, for head units other than the tested BYD: the automotive feature (Android
+     * The car platform, for the head unit: the automotive feature (Android
      * Automotive), whether Android Automotive's car library and the TS car adapter (the vehicle SDK of
      * DiLink 5) load in this app, the system's shared libraries by name, and the user this app runs as
      * (Android Automotive keeps apps out of user 0, the system user; DiLink runs them there).

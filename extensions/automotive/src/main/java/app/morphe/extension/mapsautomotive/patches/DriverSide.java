@@ -15,15 +15,12 @@ import app.morphe.extension.shared.Utils;
  * <p>
  * Maps for Android Automotive puts its cards (search, route, guidance) on the driver's side and its
  * map buttons on the other side. Its central display takes the side from the car's driver seat
- * (INFO_DRIVER_SEAT). DiLink 3 has no car service, so Maps sees no seat and draws the left-hand-drive
+ * (INFO_DRIVER_SEAT). A head unit whose car service gives no seat makes Maps draw the left-hand-drive
  * layout.
  * <p>
  * The patch passes the seat Maps' central display reads through {@link #driverSeat}: left-hand drive
- * gives the front left seat and right-hand drive the front right seat. Auto keeps Maps' seat when Maps
- * has one; without one, a BYD's steering side setting gives the front seat of that side
- * (persist.sys.vehicle_rudder_info: 1 left, 2 right, as on DiLink 3; else
- * persist.vendor.byd.cfg.huc.steering.wheel.position: 0 left, 1 right, as on DiLink 5), else Maps
- * keeps its own (left-hand drive) layout. Maps then lays out its screens as in a car with that
+ * gives the front left seat and right-hand drive the front right seat. Auto keeps Maps' seat (the car's
+ * INFO_DRIVER_SEAT); without one Maps keeps its own (left-hand drive) layout. Maps then lays out its screens as in a car with that
  * seat. The choice is read once per process (Maps builds its layout as the activity starts), so a
  * new choice applies after a restart.
  */
@@ -45,13 +42,8 @@ public final class DriverSide {
      * to 3. Maps counts any other value as no seat, and so does Auto.
      */
     private static final int[] MAPS_SEATS = {0x1, 0x2, 0x4, 0x10, 0x20, 0x40, 0x100, 0x200, 0x400};
-    /** BYD's steering side settings and their two values; the rudder setting wins when both have a side. */
-    private static final String RUDDER_PROPERTY = "persist.sys.vehicle_rudder_info";
-    private static final String RUDDER_LEFT = "1", RUDDER_RIGHT = "2";
-    private static final String WHEEL_PROPERTY = "persist.vendor.byd.cfg.huc.steering.wheel.position";
-    private static final String WHEEL_LEFT = "0", WHEEL_RIGHT = "1";
     /** Where Auto's side comes from (report and log). */
-    static final String FROM_MAPS = "maps_seat", FROM_BYD = "byd_property", FROM_DEFAULT = "default", FROM_OFF = "off";
+    static final String FROM_MAPS = "maps_seat", FROM_DEFAULT = "default", FROM_OFF = "off";
     private static final int UNSET = Integer.MIN_VALUE;
 
     /** The choice this process uses, read at Maps' first ask. */
@@ -60,7 +52,7 @@ public final class DriverSide {
     private static volatile boolean detecting;
     /**
      * The seat Maps' central display read, UNSET before it asked. 0 when Maps' car info has no seat: no
-     * car service (DiLink 3), or Maps' demo EV vehicle, which replaces the car info while BYD battery is active.
+     * driver seat from the car service.
      */
     private static volatile int mapsSeat = UNSET;
     /**
@@ -70,12 +62,6 @@ public final class DriverSide {
     private static volatile int carSeat = UNSET;
     /** The seat this process gave Maps' central display last, UNSET before Maps asked. */
     private static volatile int givenSeat = UNSET;
-    /**
-     * BYD's steering side settings, each read once: "" when unset (or hidden from apps), null on a car
-     * that is not a BYD or when the read failed.
-     */
-    private static volatile String rudder, wheel;
-    private static volatile boolean rudderRead, wheelRead;
     private static volatile String loggedAuto;
 
     private DriverSide() {
@@ -134,81 +120,25 @@ public final class DriverSide {
 
     // Auto. The decision itself has no Android dependency.
 
-    /**
-     * Auto's seat from Maps' seat and BYD's two steering side settings (each null on a car that is not a
-     * BYD or when unreadable): Maps' seat when Maps has one, else the front seat of the rudder setting's
-     * side (exactly "1" left, "2" right), else of the wheel setting's side (exactly "0" left, "1"
-     * right), else Maps' seat.
-     */
-    static int autoSeat(int maps, String rudder, String wheel) {
-        if (isMapsSeat(maps)) return maps;
-        if (RUDDER_LEFT.equals(rudder)) return SEAT_LEFT;
-        if (RUDDER_RIGHT.equals(rudder)) return SEAT_RIGHT;
-        if (WHEEL_LEFT.equals(wheel)) return SEAT_LEFT;
-        if (WHEEL_RIGHT.equals(wheel)) return SEAT_RIGHT;
+    /** Auto's seat: Maps' own seat (none: Maps' default layout). */
+    static int autoSeat(int maps) {
         return maps;
     }
 
-    /** Where {@link #autoSeat}'s seat comes from: Maps' seat, one of BYD's settings or neither (Maps' default). */
-    static String autoSource(int maps, String rudder, String wheel) {
-        if (isMapsSeat(maps)) return FROM_MAPS;
-        if (RUDDER_LEFT.equals(rudder) || RUDDER_RIGHT.equals(rudder)) return FROM_BYD;
-        if (WHEEL_LEFT.equals(wheel) || WHEEL_RIGHT.equals(wheel)) return FROM_BYD;
-        return FROM_DEFAULT;
+    /** Where {@link #autoSeat}'s seat comes from: Maps' seat or neither (Maps' default). */
+    static String autoSource(int maps) {
+        return isMapsSeat(maps) ? FROM_MAPS : FROM_DEFAULT;
     }
 
-    /** Auto's seat in this process. BYD's settings are read only when Maps has no seat. */
+    /** Auto's seat in this process. */
     private static int auto(int maps) {
-        boolean byd = !isMapsSeat(maps);
-        String setting = byd ? rudder() : null, position = byd ? wheel() : null;
-        int seat = autoSeat(maps, setting, position);
-        String source = autoSource(maps, setting, position);
-        String line = "Auto: " + sideOf(seat) + " (" + source
-                + (FROM_MAPS.equals(source) ? " " + maps
-                : ", BYD rudder info " + quoted(setting) + ", steering wheel position " + quoted(position)) + ")";
+        int seat = autoSeat(maps);
+        String line = "Auto: " + sideOf(seat) + " (" + autoSource(maps) + " " + maps + ")";
         if (!line.equals(loggedAuto)) {
             loggedAuto = line;
             ReportLog.i(TAG, line);
         }
         return seat;
-    }
-
-    private static String quoted(String value) {
-        return value == null ? "none" : "\"" + value + "\"";
-    }
-
-    /** persist.sys.vehicle_rudder_info, read once per process. */
-    private static String rudder() {
-        if (rudderRead) return rudder;
-        String value = bydProperty(RUDDER_PROPERTY);
-        rudder = value;
-        rudderRead = true;
-        return value;
-    }
-
-    /** persist.vendor.byd.cfg.huc.steering.wheel.position, read once per process. */
-    private static String wheel() {
-        if (wheelRead) return wheel;
-        String value = bydProperty(WHEEL_PROPERTY);
-        wheel = value;
-        wheelRead = true;
-        return value;
-    }
-
-    /**
-     * A system property on a BYD: "" when unset or when the system hides it from apps; null on a car that
-     * is not a BYD or when the read failed.
-     */
-    private static String bydProperty(String name) {
-        try {
-            if (BydBatteryPatch.isByd()) {
-                return (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
-                        .invoke(null, name);
-            }
-        } catch (Throwable error) {
-            ReportLog.w(TAG, "Could not read " + name, error);
-        }
-        return null;
     }
 
     /** The choice for this process: the stored one while the feature is on, else Auto with Maps' seat. */
@@ -258,20 +188,18 @@ public final class DriverSide {
     /** For the problem report (main process): the choice, the seats, Auto's side and the side in use. */
     static JSONObject report(Context context) throws JSONException {
         int maps = mapsSeat, car = carSeat;
-        String setting = rudder(), position = wheel(), autoSide = null, source = null;
+        String autoSide = null, source = null;
         if (maps != UNSET) {
             boolean off = applied != null && !detecting;
-            int seat = off ? maps : autoSeat(maps, setting, position);
+            int seat = off ? maps : autoSeat(maps);
             autoSide = sideOf(seat);
-            source = off ? FROM_OFF : autoSource(maps, setting, position);
+            source = off ? FROM_OFF : autoSource(maps);
         }
         return new JSONObject()
                 .put("choice", orNull(storedOrNull(context)))
                 .put("applied", orNull(applied))
                 .put("maps_driver_seat", maps != UNSET ? maps : JSONObject.NULL)
                 .put("car_driver_seat", car != UNSET ? car : JSONObject.NULL)
-                .put("byd_rudder_info", orNull(setting))
-                .put("byd_steering_wheel_position", orNull(position))
                 .put("auto_side", orNull(autoSide))
                 .put("auto_source", orNull(source))
                 .put("maps_cards", orNull(mapsCards()))
@@ -286,15 +214,15 @@ public final class DriverSide {
 
     /** Injection point: the row title. */
     public static String getSettingsTitle(Context context) {
-        return UiDensityPatch.isThai(context) ? "ฝั่งพวงมาลัย (Driver side)" : "Driver side";
+        return UiDensityPatch.isIndonesian(context) ? "Sisi kemudi (Driver side)" : "Driver side";
     }
 
     /** Injection point: the row subtitle, the current choice. */
     public static String getSettingsSummary(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
+        boolean indo = UiDensityPatch.isIndonesian(context);
         if (!SafeMode.on(context, SafeMode.DRIVER_SIDE)) {
-            return (thai ? "ใช้ฝั่งของ Maps ชั่วคราว · สวิตช์ใน " : "Maps' side for now · switch in ")
-                    + ReportPatch.reportPlace(context, thai);
+            return (indo ? "Sementara memakai sisi dari Maps · sakelarnya di " : "Maps' side for now · switch in ")
+                    + ReportPatch.reportPlace(context, indo);
         }
         return describedLabel(context, stored(context));
     }
@@ -315,7 +243,7 @@ public final class DriverSide {
             return;
         }
         Activity host = activity;
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String current = stored(host);
         String[] labels = new String[CHOICES.length];
         int checked = 0;
@@ -331,7 +259,7 @@ public final class DriverSide {
                     if (SafeMode.on(host, SafeMode.DRIVER_SIDE)) confirmRestart(host, CHOICES[which]);
                     else saveForLater(host, CHOICES[which]);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
@@ -342,71 +270,68 @@ public final class DriverSide {
                 .edit().putString(KEY_SIDE, side).commit();
         ReportLog.i(TAG, "Driver side set to " + side + " (saved " + saved + ") while switched off, no restart");
         ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         // Plain "Auto": what it detects is known only once the switch is on.
-        String label = AUTO.equals(side) ? (thai ? "แบบอัตโนมัติ" : "Auto") : choiceLabel(activity, side);
+        String label = AUTO.equals(side) ? (indo ? "Otomatis" : "Auto") : choiceLabel(activity, side);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "บันทึกแล้ว จะใช้" + label + " เมื่อเปิด Driver side อีกครั้งใน " + ReportPatch.reportPlace(activity, true)
+                .setMessage(indo
+                        ? "Tersimpan. " + label + " dipakai setelah Driver side dinyalakan lagi di " + ReportPatch.reportPlace(activity, true)
                         : "Saved. " + label + " is used once Driver side is switched on again in "
                         + ReportPatch.reportPlace(activity, false) + ".")
-                .setPositiveButton(thai ? "ตกลง" : "OK", null)
+                .setPositiveButton(indo ? "OK" : "OK", null)
                 .show();
     }
 
     // Maps reads the side when it builds its views, so the app restarts to use a new choice.
     private static void confirmRestart(Activity activity, String side) {
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         String label = choiceLabel(activity, side);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "Maps จะเริ่มใหม่เพื่อใช้ " + label + " การนำทางที่กำลังทำงานจะหยุด"
+                .setMessage(indo
+                        ? "Maps dimulai ulang untuk memakai " + label + ". Navigasi yang berjalan akan berhenti"
                         : "Maps restarts to use " + label + ". Active navigation stops.")
-                .setPositiveButton(thai ? "เริ่มใหม่" : "Restart", (dialog, which) -> {
+                .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
                     // commit, not apply: the process exits right after.
                     boolean saved = activity.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                             .edit().putString(KEY_SIDE, side).commit();
                     ReportLog.i(TAG, "Driver side set to " + side + " (saved " + saved + "), restarting");
                     Utils.restartApp(activity);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
     private static String choiceLabel(Context context, String side) {
-        boolean thai = UiDensityPatch.isThai(context);
-        if (LEFT.equals(side)) return thai ? "พวงมาลัยซ้าย" : "Left-hand drive";
-        if (RIGHT.equals(side)) return thai ? "พวงมาลัยขวา" : "Right-hand drive";
-        return autoLabel(context, thai);
+        boolean indo = UiDensityPatch.isIndonesian(context);
+        if (LEFT.equals(side)) return indo ? "Setir kiri" : "Left-hand drive";
+        if (RIGHT.equals(side)) return indo ? "Setir kanan" : "Right-hand drive";
+        return autoLabel(context, indo);
     }
 
     /**
      * Auto with the side it gives and where that comes from; "Auto" before Maps asked. While the
-     * switch is off Auto gives Maps' seat, after a restart too, so the label leaves BYD's settings out.
+     * switch is off Auto gives Maps' seat, after a restart too, the same as on.
      */
-    private static String autoLabel(Context context, boolean thai) {
+    private static String autoLabel(Context context, boolean indo) {
         int maps = mapsSeat;
-        if (maps == UNSET) return thai ? "อัตโนมัติ" : "Auto";
-        boolean on = SafeMode.on(context, SafeMode.DRIVER_SIDE);
-        boolean byd = on && !isMapsSeat(maps);
-        String setting = byd ? rudder() : null, position = byd ? wheel() : null;
-        String side = sideOf(autoSeat(maps, setting, position));
-        boolean fromCar = !FROM_DEFAULT.equals(autoSource(maps, setting, position));
-        String drive = RIGHT.equals(side) ? (thai ? "พวงมาลัยขวา" : "right-hand drive")
-                : CENTER.equals(side) ? (thai ? "ที่นั่งกลาง" : "center seat")
-                : (thai ? "พวงมาลัยซ้าย" : "left-hand drive");
-        if (thai) return "อัตโนมัติ (" + drive + " " + (fromCar ? "ตามรถ" : "ค่าเริ่มต้นของ Maps") + ")";
+        if (maps == UNSET) return indo ? "Otomatis" : "Auto";
+        String side = sideOf(autoSeat(maps));
+        boolean fromCar = !FROM_DEFAULT.equals(autoSource(maps));
+        String drive = RIGHT.equals(side) ? (indo ? "Setir kanan" : "right-hand drive")
+                : CENTER.equals(side) ? (indo ? "kursi tengah" : "center seat")
+                : (indo ? "Setir kiri" : "left-hand drive");
+        if (indo) return "Otomatis (" + drive + " " + (fromCar ? "dari mobil" : "bawaan Maps") + ")";
         return "Auto (" + drive + ", " + (fromCar ? "from the car" : "Maps' default") + ")";
     }
 
     /** The label for the chooser and the Settings row; Left and Right also say where the cards go. */
     private static String describedLabel(Context context, String side) {
         if (AUTO.equals(side)) return choiceLabel(context, side);
-        boolean thai = UiDensityPatch.isThai(context);
-        String where = LEFT.equals(side) ? (thai ? "การ์ดอยู่ซ้าย" : "cards on the left")
-                : (thai ? "การ์ดอยู่ขวา" : "cards on the right");
+        boolean indo = UiDensityPatch.isIndonesian(context);
+        String where = LEFT.equals(side) ? (indo ? "kartu di kiri" : "cards on the left")
+                : (indo ? "kartu di kanan" : "cards on the right");
         return choiceLabel(context, side) + " · " + where;
     }
 }

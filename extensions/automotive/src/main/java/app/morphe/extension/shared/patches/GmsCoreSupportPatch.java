@@ -34,7 +34,6 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Locale;
 
-import app.morphe.extension.mapsautomotive.patches.BydBatteryPatch;
 import app.morphe.extension.mapsautomotive.patches.UiDensityPatch;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
@@ -104,10 +103,10 @@ public class GmsCoreSupportPatch {
         System.exit(0);
     }
 
-    // The texts are here, in Thai and English like the extension's other screens: this bundle adds no
+    // The texts are here, in Indonesian and English like the extension's other screens: this bundle adds no
     // gms_core_* string resources to Maps, so reading them by name showed the raw keys (issue #9).
-    private static String text(Context context, String thai, String english) {
-        return UiDensityPatch.isThai(context) ? thai : english;
+    private static String text(Context context, String indo, String english) {
+        return UiDensityPatch.isIndonesian(context) ? indo : english;
     }
 
     /** MicroG-RE's package on the battery whitelist, the command of the README's install step 1. */
@@ -123,7 +122,7 @@ public class GmsCoreSupportPatch {
             // Create the custom dialog.
             Pair<Dialog, LinearLayout> dialogPair = CustomDialog.create(
                     context,
-                    text(context, "ต้องตั้งค่า MicroG-RE", "MicroG-RE needs a setting"), // Title.
+                    text(context, "MicroG-RE perlu diatur", "MicroG-RE needs a setting"), // Title.
                     dialogMessage, // Message.
                     null, // No EditText.
                     positiveButtonText, // OK button text.
@@ -178,7 +177,7 @@ public class GmsCoreSupportPatch {
                 Logger.printInfo(() -> "GmsCore was not found");
                 // Cannot show a dialog and must show a toast,
                 // because on some installations the app crashes before a dialog can be displayed.
-                Utils.showToastLong(text(context, "ยังไม่ได้ติดตั้ง MicroG-RE ติดตั้งก่อนเปิดแอปนี้",
+                Utils.showToastLong(text(context, "MicroG-RE belum terpasang. Pasang dulu sebelum membuka aplikasi ini",
                         "MicroG-RE is not installed. Install it first."));
                 open(context, getGmsCoreDownload());
                 return;
@@ -193,27 +192,14 @@ public class GmsCoreSupportPatch {
                 Logger.printInfo(() -> "GmsCore is not whitelisted from battery optimizations");
 
                 if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
-                    boolean byd = BydBatteryPatch.isByd();
-                    String message = (byd
-                            ? text(context,
-                            "MicroG-RE ยังไม่อยู่ใน whitelist แบต ตำแหน่งอาจหยุดอัปเดตและ Send to car อาจไม่ทำงาน"
-                                    + " บน BYD DiLink ตั้งจากหน้าจอไม่ได้ ให้สั่งครั้งเดียวผ่าน ADB (ขั้นตอนติดตั้งข้อ 1):",
+                    String message = text(context,
+                            "MicroG-RE belum dikecualikan dari penghemat baterai, jadi lokasi bisa berhenti diperbarui dan Send to car bisa tidak jalan."
+                                    + " Ketuk Buka pengaturan lalu izinkan, atau jalankan sekali lewat ADB (langkah pemasangan 1):",
                             "MicroG-RE is not on the battery whitelist, so location can stop updating and Send to car may"
-                                    + " not work. BYD DiLink has no screen for this. Run once over ADB (Install step 1):")
-                            : text(context,
-                            "MicroG-RE ยังไม่อยู่ใน whitelist แบต ตำแหน่งอาจหยุดอัปเดตและ Send to car อาจไม่ทำงาน"
-                                    + " กด เปิดหน้าตั้งค่า แล้วอนุญาต หรือสั่งครั้งเดียวผ่าน ADB (ขั้นตอนติดตั้งข้อ 1):",
-                            "MicroG-RE is not on the battery whitelist, so location can stop updating and Send to car may"
-                                    + " not work. Tap Open settings and allow it, or run once over ADB (Install step 1):"))
+                                    + " not work. Tap Open settings and allow it, or run once over ADB (Install step 1):")
                             + "\n" + WHITELIST_COMMAND;
-                    // On a BYD the system's dialog opens but does not whitelist MicroG-RE (DiLink 3): only the ADB
-                    // command does, so the button only closes. Other cars get the system's dialog and the command.
-                    if (byd) {
-                        showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK"), (dialog, id) -> { });
-                    } else {
-                        showBatteryOptimizationDialog(context, message, text(context, "เปิดหน้าตั้งค่า", "Open settings"),
-                                (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context));
-                    }
+                    showBatteryOptimizationDialog(context, message, text(context, "Buka pengaturan", "Open settings"),
+                            (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context));
                     return;
                 }
             }
@@ -226,19 +212,12 @@ public class GmsCoreSupportPatch {
                     Logger.printInfo(() -> "GmsCore is not running in the background");
 
                     if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
+                        // A head unit seldom has a browser for a guide page, so the button only closes.
                         String message = text(context,
-                                "MicroG-RE ไม่ได้ทำงานเบื้องหลัง แอปนี้จึงใช้บัญชี Google และตำแหน่งไม่ได้"
-                                        + " เปิด MicroG-RE หนึ่งครั้ง และปิด MicroG-RE ใน BYD Disable Autostart",
+                                "MicroG-RE tidak berjalan di latar belakang, jadi aplikasi ini tidak bisa memakai akun Google dan lokasi. Buka MicroG-RE sekali",
                                 "MicroG-RE is not running in the background, so this app cannot use the Google account or"
-                                        + " location. Open MicroG-RE once, and turn MicroG-RE off in BYD Disable Autostart.");
-                        // A head unit seldom has a browser for the guide's page: on a BYD the button only closes.
-                        if (BydBatteryPatch.isByd()) {
-                            showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK"), (dialog, id) -> { });
-                        } else {
-                            checkIfDontKillMyAppSupportsManufacturer();
-                            showBatteryOptimizationDialog(context, message, text(context, "เปิดคู่มือ", "Open the guide"),
-                                    (dialog, id) -> openDontKillMyApp(context));
-                        }
+                                        + " location. Open MicroG-RE once.");
+                        showBatteryOptimizationDialog(context, message, text(context, "OK", "OK"), (dialog, id) -> { });
                     }
                 }
             } finally {

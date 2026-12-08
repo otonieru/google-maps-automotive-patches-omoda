@@ -26,7 +26,7 @@ import app.morphe.extension.shared.Utils;
  * network); the name phone Maps should list for this car (and what Maps last tried to send while that is
  * another name; whether an upload got through is not known), the last trip received (or one waiting in a
  * notification) and, from 0.1.7, the last push from Google with how late it came (SendToCarPush); what the user has
- * to check (BYD's Disable Autostart, the phone's account and car entry), which no app can read; then the
+ * to check (the phone's account and car entry), which no app can read; then the
  * checks that passed, in one line. "Restart" restarts the app after a confirmation:
  * Maps registers for push and sends the vehicle info about 20 s after a start. Nothing here changes a
  * setting; nothing is sent anywhere. The checks run off the main thread; the Settings row shows the last
@@ -74,8 +74,8 @@ final class SendToCarStatus {
         /** The checks threw: nothing below is known. */
         boolean checkFailed;
         boolean switchedOn = true;
-        /** Where the feature switches are (the report screen's name), Thai and English. */
-        String switchPlaceThai, switchPlaceEnglish;
+        /** Where the feature switches are (the report screen's name), Indonesian and English. */
+        String switchPlaceIndonesian, switchPlaceEnglish;
         /** MicroG-RE's version name, null when it is not installed. */
         String microgVersion;
         boolean microgInstalled;
@@ -112,7 +112,7 @@ final class SendToCarStatus {
     static Snapshot compute(Context context) {
         Snapshot snapshot = new Snapshot();
         snapshot.switchedOn = SafeMode.on(context, SafeMode.SEND_TO_CAR);
-        snapshot.switchPlaceThai = ReportPatch.reportPlace(context, true);
+        snapshot.switchPlaceIndonesian = ReportPatch.reportPlace(context, true);
         snapshot.switchPlaceEnglish = ReportPatch.reportPlace(context, false);
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(MICROG, 0);
@@ -222,12 +222,12 @@ final class SendToCarStatus {
      * The Settings row's status, before the car name: the last check while it is under 10 minutes old,
      * else "tap to check". A check older than a minute starts a new one for the next visit.
      */
-    static String rowStatus(Context context, boolean thai) {
+    static String rowStatus(Context context, boolean indo) {
         Snapshot snapshot = cached;
         boolean old = stale;
         long age = SystemClock.elapsedRealtime() - cachedAt;
         if (snapshot == null || old || age > REFRESH_MS) refresh(context);
-        return statusText(!old && age <= SHOWN_MS ? snapshot : null, thai);
+        return statusText(!old && age <= SHOWN_MS ? snapshot : null, indo);
     }
 
     private static void remember(Snapshot snapshot) {
@@ -260,13 +260,13 @@ final class SendToCarStatus {
     }
 
     /** The row's status, as the dialog's verdict: what to fix, else what could not be read, else no problem. */
-    static String statusText(Snapshot snapshot, boolean thai) {
-        if (snapshot == null || snapshot.checkFailed) return thai ? "แตะเพื่อเช็ค" : "Tap to check";
+    static String statusText(Snapshot snapshot, boolean indo) {
+        if (snapshot == null || snapshot.checkFailed) return indo ? "Ketuk untuk memeriksa" : "Tap to check";
         int problems = problems(snapshot);
-        if (problems > 0) return thai ? "ต้องแก้ " + problems + " ข้อ" : problems + " to fix";
+        if (problems > 0) return indo ? "Perlu diperbaiki: " + problems + "" : problems + " to fix";
         int unknowns = unknowns(snapshot);
-        if (unknowns > 0) return thai ? "เช็คไม่ได้ " + unknowns + " ข้อ" : unknowns + " could not be checked";
-        return thai ? "ไม่พบปัญหา" : "No problems found";
+        if (unknowns > 0) return indo ? "Tidak bisa diperiksa: " + unknowns + "" : unknowns + " could not be checked";
+        return indo ? "Tidak ada masalah" : "No problems found";
     }
 
     private static boolean isAbsent(String networkType) {
@@ -278,64 +278,64 @@ final class SendToCarStatus {
      * to fix or what could not be read, the car name and the last trip (with the verdict when nothing is wrong),
      * the user's own checks, then what passed in one line.
      */
-    static List<String> lines(Snapshot s, boolean thai, long nowMs, TimeZone zone) {
+    static List<String> lines(Snapshot s, boolean indo, long nowMs, TimeZone zone) {
         List<String> lines = new ArrayList<>();
         if (s.checkFailed) {
-            lines.add(thai ? "เช็คไม่สำเร็จ ลองเปิดใหม่อีกครั้ง" : "The check failed. Open this again.");
-            lines.add(ownChecks(thai));
+            lines.add(indo ? "Pemeriksaan gagal. Buka lagi" : "The check failed. Open this again.");
+            lines.add(ownChecks(indo));
             return lines;
         }
         List<String> fixes = new ArrayList<>(), unknown = new ArrayList<>(), passed = new ArrayList<>();
         if (!s.switchedOn) {
-            String place = thai ? s.switchPlaceThai : s.switchPlaceEnglish;
-            fixes.add((thai ? "Send to car ปิดอยู่ เปิดได้ที่สวิตช์ใน " : "Send to car is switched off. Its switch is in ")
-                    + (place == null ? (thai ? "หน้ารายงานปัญหา" : "the report screen") : place) + (thai ? "" : "."));
+            String place = indo ? s.switchPlaceIndonesian : s.switchPlaceEnglish;
+            fixes.add((indo ? "Send to car mati. Sakelarnya ada di " : "Send to car is switched off. Its switch is in ")
+                    + (place == null ? (indo ? "halaman laporan masalah" : "the report screen") : place) + (indo ? "" : "."));
         }
         if (!s.microgInstalled) {
-            fixes.add(thai ? "ยังไม่ได้ติดตั้ง MicroG-RE" : "MicroG-RE is not installed");
+            fixes.add(indo ? "MicroG-RE belum terpasang" : "MicroG-RE is not installed");
         } else {
             passed.add(("MicroG-RE " + (s.microgVersion == null ? "" : s.microgVersion)).trim());
             if (s.microgExempt == null) {
-                unknown.add(thai ? "อ่าน whitelist แบตของ MicroG-RE ไม่ได้" : "MicroG-RE's battery whitelist unreadable");
+                unknown.add(indo ? "Daftar pengecualian baterai MicroG-RE tidak terbaca" : "MicroG-RE's battery whitelist unreadable");
             } else if (s.microgExempt) {
-                passed.add(thai ? "whitelist แบต" : "battery whitelist");
+                passed.add(indo ? "pengecualian baterai" : "battery whitelist");
             } else {
-                fixes.add((thai ? "MicroG-RE ยังไม่อยู่ใน whitelist แบต สั่งครั้งเดียวผ่าน ADB:"
+                fixes.add((indo ? "MicroG-RE belum dikecualikan dari penghemat baterai. Jalankan sekali lewat ADB:"
                         : "MicroG-RE is not on the battery whitelist. Run once over ADB:") + "\n  " + WHITELIST_COMMAND);
             }
         }
         if (s.tokens < 0) {
-            unknown.add(thai ? "อ่านการลงทะเบียน push ไม่ได้" : "Push registration unreadable");
+            unknown.add(indo ? "Pendaftaran push tidak terbaca" : "Push registration unreadable");
         } else if (s.tokens == 0) {
-            fixes.add(thai ? "Maps ยังไม่ได้ลงทะเบียน push ให้เปิด Cloud messaging และ Device registration ใน MicroG-RE"
-                    + " อนุญาต Maps แล้วกดเริ่มใหม่"
+            fixes.add(indo ? "Maps belum terdaftar untuk push. Nyalakan Cloud messaging dan Device registration di MicroG-RE,"
+                    + " izinkan Maps, lalu ketuk Mulai ulang"
                     : "Maps is not registered for push. In MicroG-RE, turn on Cloud messaging and Device registration,"
                     + " allow Maps, then tap Restart.");
         } else {
-            passed.add("push" + (s.tokenAgeS < 0 ? "" : " (" + age(s.tokenAgeS, thai) + ")"));
+            passed.add("push" + (s.tokenAgeS < 0 ? "" : " (" + age(s.tokenAgeS, indo) + ")"));
         }
         if (s.networkType == null) {
-            unknown.add(thai ? "อ่านเครือข่ายไม่ได้" : "Network unreadable");
+            unknown.add(indo ? "Jaringan tidak terbaca" : "Network unreadable");
         } else if ("blocked".equals(s.networkType)) {
-            fixes.add(thai ? "Android กันแอปนี้ไม่ให้ใช้เน็ต (จำกัดแบตหรือการทำงานเบื้องหลัง)"
+            fixes.add(indo ? "Android memblokir internet untuk aplikasi ini (pembatasan baterai atau latar belakang)"
                     : "Android keeps this app off the network (battery or background restriction)");
         } else if ("none".equals(s.networkType)) {
-            fixes.add(thai ? "ไม่มีเครือข่าย" : "No network");
+            fixes.add(indo ? "Tidak ada jaringan" : "No network");
         } else if (s.networkValidated) {
-            passed.add(networkName(s.networkType, thai));
+            passed.add(networkName(s.networkType, indo));
         } else {
-            fixes.add(thai ? "เครือข่าย " + networkName(s.networkType, true) + " แต่ใช้อินเทอร์เน็ตไม่ได้"
+            fixes.add(indo ? "Jaringan " + networkName(s.networkType, true) + " tersambung tapi internet tidak bisa dipakai"
                     : "Network: " + networkName(s.networkType, false) + " without internet");
         }
         // The verdict first; with nothing to fix or to read again, the car name and the trip come right under it.
         StringBuilder top = new StringBuilder();
-        if (!fixes.isEmpty()) top.append(thai ? "ต้องแก้ " + fixes.size() + " ข้อ" : fixes.size() + " to fix");
-        else if (!unknown.isEmpty()) top.append(thai ? "เช็คไม่ได้ " + unknown.size() + " ข้อ" : unknown.size() + " could not be checked");
-        else top.append(thai ? "ไม่พบปัญหาจากที่แอปเช็คได้" : "No problems in what the app can check");
+        if (!fixes.isEmpty()) top.append(indo ? "Perlu diperbaiki: " + fixes.size() + "" : fixes.size() + " to fix");
+        else if (!unknown.isEmpty()) top.append(indo ? "Tidak bisa diperiksa: " + unknown.size() + "" : unknown.size() + " could not be checked");
+        else top.append(indo ? "Tidak ada masalah pada yang bisa diperiksa aplikasi" : "No problems in what the app can check");
         for (String fix : fixes) top.append("\n• ").append(fix);
         for (String item : unknown) top.append("\n? ").append(item);
-        String car = carNameLine(s, thai, nowMs, zone) + "\n" + tripLine(s, thai, nowMs, zone);
-        String push = pushLine(s, thai, nowMs, zone);
+        String car = carNameLine(s, indo, nowMs, zone) + "\n" + tripLine(s, indo, nowMs, zone);
+        String push = pushLine(s, indo, nowMs, zone);
         if (push != null) car += "\n" + push;
         if (fixes.isEmpty() && unknown.isEmpty()) {
             lines.add(top + "\n" + car);
@@ -343,36 +343,34 @@ final class SendToCarStatus {
             lines.add(top.toString());
             lines.add(car);
         }
-        lines.add(ownChecks(thai));
+        lines.add(ownChecks(indo));
         if (!passed.isEmpty()) {
-            StringBuilder ok = new StringBuilder(thai ? "ผ่าน: " : "OK: ");
+            StringBuilder ok = new StringBuilder(indo ? "Lolos: " : "OK: ");
             for (int i = 0; i < passed.size(); i++) ok.append(i == 0 ? "" : " · ").append(passed.get(i));
             lines.add(ok.toString());
         }
         return lines;
     }
 
-    // What no app can read: BYD's Disable Autostart, and the phone's account and car entry.
-    private static String ownChecks(boolean thai) {
-        return thai
-                ? "ถ้าทริปมาไม่ถึง เช็คเอง:"
-                + "\n• BYD Disable Autostart: ปิดทั้ง Maps และ MicroG-RE (BYD เปิดกลับทุกครั้งที่ลงหรืออัปเดตแอป)"
-                + "\n• มือถือ: บัญชี Google เดียวกัน และเลือกรถชื่อด้านบนในหน้าเส้นทาง"
+    // What no app can read: the phone's account and car entry.
+    private static String ownChecks(boolean indo) {
+        return indo
+                ? "Kalau rute tidak sampai, periksa sendiri:"
+                + "\n• HP: akun Google yang sama, dan pilih mobil dengan nama di atas di halaman petunjuk arah"
                 : "If trips do not arrive, check yourself:"
-                + "\n• BYD Disable Autostart: Maps and MicroG-RE OFF (BYD turns them back on after each install or update)"
                 + "\n• Phone: the same Google account, and in Directions pick the car name above";
     }
 
     /** The name phone Maps should list; what Maps last tried to send only while that is not this name. */
-    static String carNameLine(Snapshot s, boolean thai, long nowMs, TimeZone zone) {
+    static String carNameLine(Snapshot s, boolean indo, long nowMs, TimeZone zone) {
         String name = s.carName == null ? "Vehicle 1" : s.carName;
-        StringBuilder line = new StringBuilder(thai ? "ชื่อรถในมือถือ: \"" + name + "\"" : "Car name on the phone: \"" + name + "\"");
-        if (s.mapsName) line.append(thai ? " (ชื่อของ Maps)" : " (Maps' name)");
+        StringBuilder line = new StringBuilder(indo ? "Nama mobil di HP: \"" + name + "\"" : "Car name on the phone: \"" + name + "\"");
+        if (s.mapsName) line.append(indo ? " (nama dari Maps)" : " (Maps' name)");
         if (s.uploadAt <= 0) {
-            line.append(thai ? " · Maps ยังไม่ได้ลองส่งชื่อขึ้น เปิด Maps ค้างไว้สัก 1 นาที หรือกดเริ่มใหม่"
+            line.append(indo ? " · Maps belum mencoba mengirim nama. Biarkan Maps terbuka sekitar 1 menit, atau ketuk Mulai ulang"
                     : ". Maps has not tried to send it yet: keep Maps open for a minute or tap Restart.");
         } else if (s.uploadName != null && !s.uploadName.equals(name)) {
-            line.append(thai ? " · Maps ลองส่ง \"" + s.uploadName + "\" ล่าสุดเมื่อ " + clock(s.uploadAt, nowMs, zone, true) + " ชื่อใหม่จะส่งหลังเริ่มใหม่"
+            line.append(indo ? " · Maps mencoba mengirim \"" + s.uploadName + "\" terakhir pada " + clock(s.uploadAt, nowMs, zone, true) + ". Nama baru dikirim setelah mulai ulang"
                     : ". Maps last tried to send \"" + s.uploadName + "\" at " + clock(s.uploadAt, nowMs, zone, false)
                     + "; the new name goes up after a restart.");
         }
@@ -385,29 +383,29 @@ final class SendToCarStatus {
      * for that has not opened within 30 s did not open (Android may block a screen started from the background, and
      * Maps then counts the trip as shown until it restarts).
      */
-    static String tripLine(Snapshot s, boolean thai, long nowMs, TimeZone zone) {
+    static String tripLine(Snapshot s, boolean indo, long nowMs, TimeZone zone) {
         if (waitsInNotification(s, nowMs)) {
-            return thai ? "ทริปล่าสุด: " + clock(s.tripPushAt, nowMs, zone, true) + " รออยู่ใน notification แตะเพื่อเปิด หรือเปิด Maps ขึ้นมา"
+            return indo ? "Rute terakhir: " + clock(s.tripPushAt, nowMs, zone, true) + " menunggu di notifikasi. Ketuk untuk membuka, atau buka Maps"
                     : "Last trip: " + clock(s.tripPushAt, nowMs, zone, false) + ", waiting in a notification: tap it or bring Maps to the front";
         }
         if (didNotOpen(s, nowMs)) {
             // Maps shows a saved trip again when its screen opens in a new process; once that has had 60 s and did
             // not, only a new send helps.
             boolean restarted = s.processStartAt > s.tripPushAt && s.screenAt > 0 && nowMs - s.screenAt >= OPEN_WITHIN_MS;
-            return thai ? "ทริปล่าสุด: " + clock(s.tripPushAt, nowMs, zone, true) + " มาถึงแต่ไม่ขึ้น "
-                    + (restarted ? "ส่งใหม่จากมือถือ" : "กดเริ่มใหม่เพื่อเปิด")
+            return indo ? "Rute terakhir: " + clock(s.tripPushAt, nowMs, zone, true) + " sampai tapi tidak tampil. "
+                    + (restarted ? "Kirim ulang dari HP" : "Ketuk Mulai ulang untuk membukanya")
                     : "Last trip: " + clock(s.tripPushAt, nowMs, zone, false) + ", arrived but did not open: "
                     + (restarted ? "send it again from the phone" : "tap Restart to show it");
         }
-        if (s.tripAt <= 0) return thai ? "ทริปล่าสุด: ยังไม่เคยได้รับ" : "Last trip: none received yet";
+        if (s.tripAt <= 0) return indo ? "Rute terakhir: belum pernah diterima" : "Last trip: none received yet";
         String result = s.tripResult == null ? "" : s.tripResult;
         String outcome;
-        if (result.equals(OPENED)) outcome = thai ? "เปิดแล้ว" : "opened";
-        else if (result.equals(MAPS_FAILED)) outcome = thai ? "Maps เปิดไม่ได้" : "Maps did not open it";
-        else if (result.equals(SCREEN_CLOSED)) outcome = thai ? "ไม่ได้เปิดเพราะปิดหน้า Maps ไปก่อน" : "not opened, Maps' screen closed first";
-        else if (result.startsWith(LINK_FAILED)) outcome = linkProblem(result.substring(LINK_FAILED.length()).trim(), thai);
-        else outcome = thai ? "ไม่ทราบผล" : "result unknown";
-        return thai ? "ทริปล่าสุด: " + clock(s.tripAt, nowMs, zone, true) + " " + outcome
+        if (result.equals(OPENED)) outcome = indo ? "dibuka" : "opened";
+        else if (result.equals(MAPS_FAILED)) outcome = indo ? "Maps tidak bisa membukanya" : "Maps did not open it";
+        else if (result.equals(SCREEN_CLOSED)) outcome = indo ? "tidak dibuka karena layar Maps ditutup lebih dulu" : "not opened, Maps' screen closed first";
+        else if (result.startsWith(LINK_FAILED)) outcome = linkProblem(result.substring(LINK_FAILED.length()).trim(), indo);
+        else outcome = indo ? "hasil tidak diketahui" : "result unknown";
+        return indo ? "Rute terakhir: " + clock(s.tripAt, nowMs, zone, true) + " " + outcome
                 : "Last trip: " + clock(s.tripAt, nowMs, zone, false) + ", " + outcome;
     }
 
@@ -433,56 +431,56 @@ final class SendToCarStatus {
      * The last push from Google and how long after its sending it came, null when none was seen. It tells a push that
      * came late (a push connection that had died, or a car that was off) from one that never came.
      */
-    static String pushLine(Snapshot s, boolean thai, long nowMs, TimeZone zone) {
+    static String pushLine(Snapshot s, boolean indo, long nowMs, TimeZone zone) {
         if (s.pushAt <= 0) return null;
-        String at = clock(s.pushAt, nowMs, zone, thai);
-        if (s.pushDelayS < 0) return thai ? "push ล่าสุดจาก Google: " + at : "Last push from Google: " + at;
+        String at = clock(s.pushAt, nowMs, zone, indo);
+        if (s.pushDelayS < 0) return indo ? "Push terakhir dari Google: " + at : "Last push from Google: " + at;
         if (s.pushDelayS < 60) {
-            return thai ? "push ล่าสุดจาก Google: " + at + " มาถึงภายใน 1 นาที" : "Last push from Google: " + at + ", within a minute of sending";
+            return indo ? "Push terakhir dari Google: " + at + ", sampai dalam 1 menit" : "Last push from Google: " + at + ", within a minute of sending";
         }
-        return thai ? "push ล่าสุดจาก Google: " + at + " มาถึงหลังส่ง " + age(s.pushDelayS, true)
+        return indo ? "Push terakhir dari Google: " + at + ", sampai setelah " + age(s.pushDelayS, true)
                 : "Last push from Google: " + at + ", " + age(s.pushDelayS, false) + " after sending";
     }
 
     /** A failed link in plain words, the technical detail in brackets. */
-    static String linkProblem(String detail, boolean thai) {
+    static String linkProblem(String detail, boolean indo) {
         String reason;
         if (detail.contains("UnknownHost") || detail.contains("Connect") || detail.contains("Timeout") || detail.contains("SSL")) {
-            reason = thai ? "เปิดไม่ได้เพราะเน็ตใช้ไม่ได้" : "not opened, no internet";
+            reason = indo ? "tidak dibuka karena tidak ada internet" : "not opened, no internet";
         } else if (detail.contains("to another site")) {
-            reason = thai ? "เปิดไม่ได้เพราะลิงก์พาไปที่อื่น" : "not opened, the link led elsewhere";
+            reason = indo ? "tidak dibuka karena tautan mengarah ke tempat lain" : "not opened, the link led elsewhere";
         } else if (detail.contains("404")) {
-            reason = thai ? "เปิดไม่ได้เพราะลิงก์ยังไม่พร้อม" : "not opened, the link was not ready";
+            reason = indo ? "tidak dibuka karena tautan belum siap" : "not opened, the link was not ready";
         } else {
-            reason = thai ? "เปิดลิงก์ไม่ได้" : "the link did not open";
+            reason = indo ? "tautan tidak bisa dibuka" : "the link did not open";
         }
         return detail.isEmpty() ? reason : reason + " (" + detail + ")";
     }
 
-    static String networkName(String type, boolean thai) {
+    static String networkName(String type, boolean indo) {
         switch (type) {
             case "wifi": return "Wi-Fi";
-            case "cellular": return thai ? "เน็ตมือถือ" : "mobile data";
+            case "cellular": return indo ? "data seluler" : "mobile data";
             case "ethernet": return "Ethernet";
             case "bluetooth": return "Bluetooth";
             case "vpn": return "VPN";
-            default: return thai ? "อื่น" : "other";
+            default: return indo ? "lain" : "other";
         }
     }
 
-    /** "5 min", "3 h", "2 days" (Thai: "5 นาที", "3 ชม.", "2 วัน"). */
-    static String age(long seconds, boolean thai) {
+    /** "5 min", "3 h", "2 days" (Indonesian: "5 menit", "3 jam", "2 hari"). */
+    static String age(long seconds, boolean indo) {
         long minutes = Math.max(0, seconds) / 60;
-        if (minutes < 120) return thai ? minutes + " นาที" : minutes + " min";
+        if (minutes < 120) return indo ? minutes + " menit" : minutes + " min";
         long hours = minutes / 60;
-        if (hours < 48) return thai ? hours + " ชม." : hours + " h";
+        if (hours < 48) return indo ? hours + " jam" : hours + " h";
         long days = hours / 24;
-        return thai ? days + " วัน" : days + " days";
+        return indo ? days + " hari" : days + " days";
     }
 
-    /** "13:36" today, else "8 Nov 13:36" (Thai month names on a Thai system), in the head unit's time zone. */
-    static String clock(long millis, long nowMs, TimeZone zone, boolean thai) {
-        Locale locale = thai ? new Locale("th", "TH") : Locale.UK;
+    /** "13:36" today, else "8 Nov 13:36" (Indonesian month names on an Indonesian system), in the head unit's time zone. */
+    static String clock(long millis, long nowMs, TimeZone zone, boolean indo) {
+        Locale locale = indo ? new Locale("id", "ID") : Locale.UK;
         SimpleDateFormat day = new SimpleDateFormat("yyyyMMdd", Locale.ROOT);
         day.setTimeZone(zone);
         boolean today = day.format(new Date(millis)).equals(day.format(new Date(nowMs)));
@@ -535,18 +533,18 @@ final class SendToCarStatus {
         openingSince = 0;
         try {
             if (host.isFinishing() || host.isDestroyed()) return;
-            boolean thai = UiDensityPatch.isThai(host);
+            boolean indo = UiDensityPatch.isIndonesian(host);
             StringBuilder message = new StringBuilder();
-            for (String line : lines(snapshot, thai, System.currentTimeMillis(), TimeZone.getDefault())) {
+            for (String line : lines(snapshot, indo, System.currentTimeMillis(), TimeZone.getDefault())) {
                 if (message.length() > 0) message.append("\n\n");
                 message.append(line);
             }
             AlertDialog dialog = new AlertDialog.Builder(host)
                     .setTitle(CarName.getSettingsTitle(host))
                     .setMessage(message)
-                    .setPositiveButton(thai ? "ปิด" : "Close", null)
-                    .setNegativeButton(thai ? "ชื่อรถ" : "Car name", (shown, which) -> CarName.showEditor(host, container))
-                    .setNeutralButton(thai ? "เริ่มใหม่…" : "Restart…", (shown, which) -> confirmRestart(host))
+                    .setPositiveButton(indo ? "Tutup" : "Close", null)
+                    .setNegativeButton(indo ? "Nama mobil" : "Car name", (shown, which) -> CarName.showEditor(host, container))
+                    .setNeutralButton(indo ? "Mulai ulang…" : "Restart…", (shown, which) -> confirmRestart(host))
                     .create();
             dialog.show();
             openDialog = new WeakReference<>(dialog);
@@ -559,17 +557,17 @@ final class SendToCarStatus {
     private static void confirmRestart(Activity host) {
         try {
             if (host.isFinishing() || host.isDestroyed()) return;
-            boolean thai = UiDensityPatch.isThai(host);
+            boolean indo = UiDensityPatch.isIndonesian(host);
             new AlertDialog.Builder(host)
                     .setTitle(CarName.getSettingsTitle(host))
-                    .setMessage(thai ? "เริ่มแอปใหม่ตอนนี้ไหม แอปจะส่งชื่อรถและลงทะเบียน push ใหม่ในราว 20 วินาที การนำทางที่กำลังทำงานจะหยุด"
+                    .setMessage(indo ? "Mulai ulang aplikasi sekarang? Aplikasi mengirim nama mobil dan mendaftar push lagi dalam sekitar 20 detik. Navigasi yang berjalan akan berhenti"
                             : "Restart the app now? It sends the car name and registers for push again within about 20 s."
                             + " Active navigation stops.")
-                    .setPositiveButton(thai ? "เริ่มใหม่" : "Restart", (dialog, which) -> {
+                    .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
                         ReportLog.i(TAG, "restarting for Send to car");
                         Utils.restartApp(host);
                     })
-                    .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                    .setNegativeButton(indo ? "Batal" : "Cancel", null)
                     .show();
         } catch (RuntimeException error) {
             ReportLog.w(TAG, "restart not offered", error);

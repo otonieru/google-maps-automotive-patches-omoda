@@ -32,8 +32,7 @@ original headers. Some are modified for this project:
 - PatchListGenerator.kt (Morphe patches template)
 - the shared extension library under extensions/shared/library
   (Morphe, through gmaps-patches)
-- BydEnergyReader.java, BydVehicleModel.java, NavigationTtsWarmup.java and
-  LocationServicePatch.java (gmaps-patches)
+- NavigationTtsWarmup.java and LocationServicePatch.java (gmaps-patches)
 - .github/scripts/generate_patches_readme.py and docs/build-setup.md
   (gmaps-patches)
 

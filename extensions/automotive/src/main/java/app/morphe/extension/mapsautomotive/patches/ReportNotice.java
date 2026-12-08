@@ -22,18 +22,18 @@ final class ReportNotice {
     }
 
     static void crash(Context context, boolean safeModeStarts) {
-        boolean thai = UiDensityPatch.isThai(context);
-        post(context, thai ? "แอปปิดตัวผิดปกติ" : "The app closed unexpectedly", safeModeStarts
-                ? (thai ? "เด้ง 2 ครั้งใน 10 นาที เปิดครั้งหน้าจะอยู่ใน safe mode (ปิดฟีเจอร์เสริม) แตะเพื่อส่งรายงาน"
+        boolean indo = UiDensityPatch.isIndonesian(context);
+        post(context, indo ? "Aplikasi tertutup tiba-tiba" : "The app closed unexpectedly", safeModeStarts
+                ? (indo ? "Crash 2 kali dalam 10 menit, jadi berikutnya dibuka dalam safe mode (fitur tambahan mati). Ketuk untuk mengirim laporan"
                 : "It crashed twice in 10 minutes, so it starts in safe mode (extra features off). Tap to send a report.")
-                : (thai ? "แตะเพื่อส่งรายงานปัญหา คุณจะเห็นข้อมูลทั้งหมดก่อนส่ง"
+                : (indo ? "Ketuk untuk mengirim laporan masalah. Anda melihat semua isinya sebelum dikirim"
                 : "Tap to send a problem report. You see everything before it is sent."));
     }
 
     static void safeMode(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
-        post(context, thai ? "อยู่ใน safe mode" : "Safe mode is on", thai
-                ? "ฟีเจอร์เสริมปิดอยู่หลังเด้ง 2 ครั้ง แตะเพื่อส่งรายงาน หรือเปิดฟีเจอร์กลับ"
+        boolean indo = UiDensityPatch.isIndonesian(context);
+        post(context, indo ? "Safe mode aktif" : "Safe mode is on", indo
+                ? "Fitur tambahan mati setelah 2 kali crash. Ketuk untuk mengirim laporan atau menyalakan fitur lagi"
                 : "Extra features are off after 2 crashes. Tap to send a report or turn them back on.");
     }
 
@@ -50,9 +50,9 @@ final class ReportNotice {
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
-            boolean thai = UiDensityPatch.isThai(context);
+            boolean indo = UiDensityPatch.isIndonesian(context);
             NotificationChannel channel = new NotificationChannel(CHANNEL,
-                    thai ? "ปัญหาของแอป" : "App problems", NotificationManager.IMPORTANCE_DEFAULT);
+                    indo ? "Masalah aplikasi" : "App problems", NotificationManager.IMPORTANCE_DEFAULT);
             channel.setSound(null, null);
             channel.enableVibration(false);
             manager.createNotificationChannel(channel);
