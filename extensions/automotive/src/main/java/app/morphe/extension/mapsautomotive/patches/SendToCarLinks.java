@@ -360,9 +360,10 @@ public final class SendToCarLinks {
         try {
             Context context = Utils.getContext();
             if (context == null) return;
-            boolean thai = "th".equals(Locale.getDefault().getLanguage());
-            Toast.makeText(context, thai
-                    ? "เปิดลิงก์ maps.app.goo.gl ไม่ได้"
+            String language = Locale.getDefault().getLanguage();
+            boolean indo = "in".equals(language) || "id".equals(language);
+            Toast.makeText(context, indo
+                    ? "Tautan maps.app.goo.gl tidak bisa dibuka"
                     : "Couldn't open the maps.app.goo.gl link", Toast.LENGTH_LONG).show();
         } catch (Throwable ignored) {
         }

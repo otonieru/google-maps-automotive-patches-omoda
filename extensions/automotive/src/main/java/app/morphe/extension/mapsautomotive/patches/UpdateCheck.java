@@ -467,9 +467,9 @@ public final class UpdateCheck {
         return text.isEmpty() ? null : text;
     }
 
-    /** "6 Nov" this year, else "6 Nov 2025" (Gregorian years, Thai month names on a Thai system), in [zone]. */
-    static String day(long millis, long nowMs, TimeZone zone, boolean thai) {
-        Locale locale = thai ? new Locale("th", "TH") : Locale.UK;
+    /** "6 Nov" this year, else "6 Nov 2025" (Gregorian years, Indonesian month names on an Indonesian system), in [zone]. */
+    static String day(long millis, long nowMs, TimeZone zone, boolean indo) {
+        Locale locale = indo ? new Locale("id", "ID") : Locale.UK;
         SimpleDateFormat year = new SimpleDateFormat("yyyy", Locale.ROOT);
         year.setCalendar(new GregorianCalendar(zone, Locale.ROOT));
         boolean thisYear = year.format(new Date(millis)).equals(year.format(new Date(nowMs)));
@@ -479,13 +479,13 @@ public final class UpdateCheck {
     }
 
     /** A release's date from GitHub's ISO time as [day] shows it; null when unreadable. */
-    static String releaseDate(String iso, long nowMs, TimeZone zone, boolean thai) {
+    static String releaseDate(String iso, long nowMs, TimeZone zone, boolean indo) {
         if (iso == null) return null;
         try {
             SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
             in.setTimeZone(TimeZone.getTimeZone("UTC"));
             in.setLenient(false);
-            return day(in.parse(iso).getTime(), nowMs, zone, thai);
+            return day(in.parse(iso).getTime(), nowMs, zone, indo);
         } catch (ParseException | RuntimeException error) {
             return null;
         }
@@ -495,24 +495,24 @@ public final class UpdateCheck {
      * The Settings row's and the report screen's status; when GitHub's last answer is over 2 days old (checks failing,
      * waiting for a network, switched off, or the car not used), its date.
      */
-    static String rowStatus(State s, String installed, boolean thai, long nowMs, TimeZone zone) {
-        String status = baseStatus(s, installed, thai);
+    static String rowStatus(State s, String installed, boolean indo, long nowMs, TimeZone zone) {
+        String status = baseStatus(s, installed, indo);
         if (s.checkedAt > 0 && nowMs - s.checkedAt > STALE_MS) {
-            status += (thai ? " · ตรวจได้ล่าสุด " : " · last checked ") + day(s.checkedAt, nowMs, zone, thai);
+            status += (indo ? " · terakhir diperiksa " : " · last checked ") + day(s.checkedAt, nowMs, zone, indo);
         }
         return status;
     }
 
-    private static String baseStatus(State s, String installed, boolean thai) {
+    private static String baseStatus(State s, String installed, boolean indo) {
         Integer order = s.latest == null ? null : compare(s.latest, installed);
-        if (order != null && order > 0) return thai ? "มีเวอร์ชันใหม่ " + s.latest : s.latest + " is available";
-        if (order != null && order == 0) return thai ? "ล่าสุดแล้ว" : "Up to date";
-        if (order != null) return thai ? "ใหม่กว่าเวอร์ชันที่ปล่อยล่าสุด (" + s.latest + ")" : "Newer than the latest release (" + s.latest + ")";
-        if (s.latest != null) return (thai ? "ล่าสุดบน GitHub: " : "Latest on GitHub: ") + s.latest;
-        if (s.noRelease) return thai ? "ยังไม่มีเวอร์ชันที่ปล่อย" : "No release yet";
-        if (s.failedAt > 0) return thai ? "ตรวจไม่สำเร็จ · แตะเพื่อดู" : "Check failed · tap for details";
-        return s.auto ? (thai ? "ตรวจวันละครั้ง · แตะเพื่อดู" : "Checks once a day · tap for details")
-                : (thai ? "ตรวจอัตโนมัติปิดอยู่ · แตะเพื่อดู" : "Automatic check off · tap for details");
+        if (order != null && order > 0) return indo ? "Versi baru tersedia: " + s.latest : s.latest + " is available";
+        if (order != null && order == 0) return indo ? "Sudah terbaru" : "Up to date";
+        if (order != null) return indo ? "Lebih baru dari rilis terakhir (" + s.latest + ")" : "Newer than the latest release (" + s.latest + ")";
+        if (s.latest != null) return (indo ? "Terbaru di GitHub: " : "Latest on GitHub: ") + s.latest;
+        if (s.noRelease) return indo ? "Belum ada rilis" : "No release yet";
+        if (s.failedAt > 0) return indo ? "Pemeriksaan gagal · ketuk untuk melihat" : "Check failed · tap for details";
+        return s.auto ? (indo ? "Diperiksa sekali sehari · ketuk untuk melihat" : "Checks once a day · tap for details")
+                : (indo ? "Pemeriksaan otomatis mati · ketuk untuk melihat" : "Automatic check off · tap for details");
     }
 
     /**
@@ -520,8 +520,8 @@ public final class UpdateCheck {
      * a newer release, what to do), that release's notes, then the last check or failure, which joins the verdict's
      * group when there are no notes to keep apart.
      */
-    static List<String> lines(State s, String installed, boolean thai, long nowMs, TimeZone zone) {
-        return lines(s, installed, thai, nowMs, zone, false);
+    static List<String> lines(State s, String installed, boolean indo, long nowMs, TimeZone zone) {
+        return lines(s, installed, indo, nowMs, zone, false);
     }
 
     /**
@@ -530,50 +530,50 @@ public final class UpdateCheck {
      * 0.1.7. An installable APK that the verdict does not name (a test build, or one GitHub has not released) gets
      * its own line.
      */
-    static List<String> lines(State s, String installed, boolean thai, long nowMs, TimeZone zone, boolean asks) {
+    static List<String> lines(State s, String installed, boolean indo, long nowMs, TimeZone zone, boolean asks) {
         List<String> lines = new ArrayList<>();
         String have = installed == null ? "?" : installed;
         Offer offer = installable(s, installed, asks);
         boolean named = false;
         if (s.latest != null) {
-            String date = releaseDate(s.publishedAt, nowMs, zone, thai);
-            String released = date == null ? "" : thai ? " (ปล่อยเมื่อ " + date + ")" : " (released " + date + ")";
+            String date = releaseDate(s.publishedAt, nowMs, zone, indo);
+            String released = date == null ? "" : indo ? " (dirilis " + date + ")" : " (released " + date + ")";
             Integer order = compare(s.latest, installed);
             if (order != null && order > 0) {
                 named = covers(offer, s.latest);
-                lines.add((thai ? "มีเวอร์ชันใหม่ " + s.latest + " · ติดตั้งอยู่ " + have : s.latest + " is available · installed " + have)
-                        + released + "\n" + howToUpdate(s.latest, offer, asks, thai));
-                if (s.notes != null) lines.add((thai ? "มีอะไรใหม่\n" : "What's new\n") + s.notes);
+                lines.add((indo ? "Versi baru tersedia: " + s.latest + " · terpasang " + have : s.latest + " is available · installed " + have)
+                        + released + "\n" + howToUpdate(s.latest, offer, asks, indo));
+                if (s.notes != null) lines.add((indo ? "Yang baru\n" : "What's new\n") + s.notes);
             } else if (order != null && order < 0) {
                 // Newer than the release GitHub last answered with: a test build by its name, else a release this
                 // check has not seen yet.
                 boolean test = have.contains("-dev.");
-                lines.add(test ? (thai ? "เวอร์ชันทดสอบ " + have + " · ล่าสุดที่ปล่อย " + s.latest : "Test build " + have + " · latest release " + s.latest)
-                        : (thai ? "ติดตั้งอยู่ " + have + " · ใหม่กว่าที่ปล่อยล่าสุด (" + s.latest + ")"
+                lines.add(test ? (indo ? "Versi uji " + have + " · rilis terakhir " + s.latest : "Test build " + have + " · latest release " + s.latest)
+                        : (indo ? "Terpasang " + have + " · lebih baru dari rilis terakhir (" + s.latest + ")"
                         : "Installed " + have + " · newer than the latest release (" + s.latest + ")"));
             } else if (order != null) {
-                lines.add(thai ? "ล่าสุดแล้ว · " + have : "Up to date · " + have);
+                lines.add(indo ? "Sudah terbaru · " + have : "Up to date · " + have);
             } else {
                 // A tag that is not a version, or an installed version that cannot be read: both as they are.
-                lines.add((thai ? "ติดตั้งอยู่ " + have + " · ล่าสุดบน GitHub " : "Installed " + have + " · latest on GitHub ") + s.latest + released);
+                lines.add((indo ? "Terpasang " + have + " · terbaru di GitHub " : "Installed " + have + " · latest on GitHub ") + s.latest + released);
             }
         } else if (s.noRelease) {
-            lines.add(thai ? "ยังไม่มีเวอร์ชันที่ปล่อยบน GitHub · ติดตั้งอยู่ " + have : "No release on GitHub yet · installed " + have);
+            lines.add(indo ? "Belum ada rilis di GitHub · terpasang " + have : "No release on GitHub yet · installed " + have);
         } else {
-            lines.add(thai ? "ยังไม่ได้ตรวจ · ติดตั้งอยู่ " + have : "Not checked yet · installed " + have);
+            lines.add(indo ? "Belum diperiksa · terpasang " + have : "Not checked yet · installed " + have);
         }
         if (offer != null && !named) {
-            lines.set(0, lines.get(0) + "\n" + (thai ? "พร้อมติดตั้ง " + offer.version + " แตะ \"โหลดและติดตั้ง\" ด้านล่าง ข้อมูลในแอปจะยังอยู่"
+            lines.set(0, lines.get(0) + "\n" + (indo ? "Siap dipasang: " + offer.version + ". Ketuk \"Unduh dan pasang\" di bawah, data di aplikasi tetap ada"
                     : offer.version + " is ready to install. Tap Download and install below; the app keeps its data."));
         }
         StringBuilder checks = new StringBuilder();
         if (s.checkedAt > 0) {
-            checks.append(thai ? "ตรวจล่าสุด: " : "Last checked: ").append(SendToCarStatus.clock(s.checkedAt, nowMs, zone, thai));
+            checks.append(indo ? "Terakhir diperiksa: " : "Last checked: ").append(SendToCarStatus.clock(s.checkedAt, nowMs, zone, indo));
         }
         if (s.failedAt > 0) {
             if (checks.length() > 0) checks.append('\n');
-            checks.append(thai ? "ตรวจครั้งล่าสุดไม่สำเร็จ (" : "The last check failed (").append(SendToCarStatus.clock(s.failedAt, nowMs, zone, thai))
-                    .append("): ").append(failureText(s.failure, thai));
+            checks.append(indo ? "Pemeriksaan terakhir gagal (" : "The last check failed (").append(SendToCarStatus.clock(s.failedAt, nowMs, zone, indo))
+                    .append("): ").append(failureText(s.failure, indo));
         }
         if (checks.length() > 0) {
             // Its own group only under the notes; else right under the verdict.
@@ -587,47 +587,47 @@ public final class UpdateCheck {
      * What to do for the newer release [latest]: tap "Download and install" when [offer] is that version (or newer);
      * when the server is asked but has no such APK yet, wait or patch; else patch with Morphe Desktop (0.1.7's text).
      */
-    static String howToUpdate(String latest, Offer offer, boolean asks, boolean thai) {
+    static String howToUpdate(String latest, Offer offer, boolean asks, boolean indo) {
         if (covers(offer, latest)) {
-            return thai ? "อัปเดต: แตะ \"โหลดและติดตั้ง\" ด้านล่าง ข้อมูลในแอปจะยังอยู่"
+            return indo ? "Pembaruan: ketuk \"Unduh dan pasang\" di bawah, data di aplikasi tetap ada"
                     : "To update: tap Download and install below. The app keeps its data.";
         }
         if (asks) {
-            return thai ? "APK ของ " + latest + " ยังไม่พร้อม ลองตรวจใหม่ภายหลัง หรือ patch เองด้วย Morphe Desktop แล้วติดตั้งทับ"
+            return indo ? "APK untuk " + latest + " belum siap. Periksa lagi nanti, atau patch sendiri dengan Morphe Desktop lalu pasang menimpa"
                     : "The APK for " + latest + " is not ready yet. Check again later, or patch it with Morphe Desktop and install it over this one.";
         }
-        return thai ? "อัปเดต: patch ใหม่ด้วย Morphe Desktop บนคอม แล้วติดตั้งทับ ใช้ keystore เดิม ข้อมูลในแอปจะยังอยู่"
+        return indo ? "Pembaruan: patch ulang dengan Morphe Desktop di komputer, lalu pasang menimpa dengan keystore yang sama. Data di aplikasi tetap ada"
                 : "To update: patch again with Morphe Desktop on a computer and install it over this one."
                 + " With the same keystore the app keeps its data.";
     }
 
-    static String failureText(String failure, boolean thai) {
-        if (failure == null) return thai ? "ไม่ทราบสาเหตุ" : "unknown";
+    static String failureText(String failure, boolean indo) {
+        if (failure == null) return indo ? "penyebab tidak diketahui" : "unknown";
         switch (failure) {
-            case NETWORK: return thai ? "ต่อ GitHub ไม่ได้" : "could not reach GitHub";
-            case NO_NETWORK: return thai ? "ไม่มีเครือข่าย" : "no network";
-            case RATE_LIMITED: return thai ? "GitHub ให้รอสักพัก ลองใหม่ภายหลัง" : "GitHub asked to wait, try again later";
-            case RESPONSE: return thai ? "อ่านคำตอบของ GitHub ไม่ได้" : "GitHub's answer was unreadable";
-            case NO_PROJECT: return thai ? "build นี้ไม่มีลิงก์โปรเจกต์" : "this build has no project link";
-            case MOVED: return thai ? "GitHub ส่งต่อไปที่อื่น (โปรเจกต์อาจย้ายที่)" : "GitHub sent it elsewhere (the project may have moved)";
+            case NETWORK: return indo ? "GitHub tidak terjangkau" : "could not reach GitHub";
+            case NO_NETWORK: return indo ? "Tidak ada jaringan" : "no network";
+            case RATE_LIMITED: return indo ? "GitHub minta menunggu, coba lagi nanti" : "GitHub asked to wait, try again later";
+            case RESPONSE: return indo ? "Jawaban GitHub tidak terbaca" : "GitHub's answer was unreadable";
+            case NO_PROJECT: return indo ? "build ini tidak punya tautan proyek" : "this build has no project link";
+            case MOVED: return indo ? "GitHub mengalihkan ke tempat lain (proyek mungkin pindah)" : "GitHub sent it elsewhere (the project may have moved)";
             default:
-                return failure.startsWith("http ") ? (thai ? "GitHub ตอบ " : "GitHub answered ") + failure.substring(5) : failure;
+                return failure.startsWith("http ") ? (indo ? "GitHub menjawab " : "GitHub answered ") + failure.substring(5) : failure;
         }
     }
 
     /** The dialog's text: the lines, then where the QR code leads. */
-    static String message(State s, String installed, boolean thai, long nowMs, TimeZone zone, String projectUrl) {
-        return message(s, installed, thai, nowMs, zone, projectUrl, false);
+    static String message(State s, String installed, boolean indo, long nowMs, TimeZone zone, String projectUrl) {
+        return message(s, installed, indo, nowMs, zone, projectUrl, false);
     }
 
     /** As above, [asks] as for lines. The QR code always leads to the project page; the APK link is never shown. */
-    static String message(State s, String installed, boolean thai, long nowMs, TimeZone zone, String projectUrl, boolean asks) {
+    static String message(State s, String installed, boolean indo, long nowMs, TimeZone zone, String projectUrl, boolean asks) {
         StringBuilder text = new StringBuilder();
-        for (String line : lines(s, installed, thai, nowMs, zone, asks)) {
+        for (String line : lines(s, installed, indo, nowMs, zone, asks)) {
             if (text.length() > 0) text.append("\n\n");
             text.append(line);
         }
-        text.append("\n\n").append(thai ? "สแกน QR เพื่อเปิดหน้าโปรเจกต์ (ขั้นตอนติดตั้ง)"
+        text.append("\n\n").append(indo ? "Pindai QR untuk membuka halaman proyek (langkah pemasangan)"
                 : "Scan the QR code for the project page (install steps)");
         text.append('\n').append(shortPage(projectUrl));
         return text.toString();
@@ -928,17 +928,17 @@ public final class UpdateCheck {
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return false;
-            boolean thai = UiDensityPatch.isThai(context);
+            boolean indo = UiDensityPatch.isIndonesian(context);
             // Low importance: no sound and no pop-up, because the car may be moving.
-            NotificationChannel channel = new NotificationChannel(CHANNEL, thai ? "อัปเดตแพตช์" : "Patch updates",
+            NotificationChannel channel = new NotificationChannel(CHANNEL, indo ? "Pembaruan patch" : "Patch updates",
                     NotificationManager.IMPORTANCE_LOW);
             manager.createNotificationChannel(channel);
             Intent open = new Intent(context, ReportActivity.class).setAction(ACTION_SHOW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             PendingIntent tap = PendingIntent.getActivity(context, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            String text = thai ? "แตะเพื่อดูว่ามีอะไรใหม่และวิธีอัปเดต" : "Tap for what's new and how to update.";
+            String text = indo ? "Ketuk untuk melihat yang baru dan cara memperbarui" : "Tap for what's new and how to update.";
             Notification notification = new Notification.Builder(context, CHANNEL)
                     .setSmallIcon(Icon.createWithResource("android", android.R.drawable.stat_sys_download_done))
-                    .setContentTitle(thai ? "มีแพตช์เวอร์ชันใหม่ " + latest : "Patches " + latest + " are available")
+                    .setContentTitle(indo ? "Patch versi baru tersedia: " + latest : "Patches " + latest + " are available")
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
                     .setContentIntent(tap)
@@ -992,18 +992,18 @@ public final class UpdateCheck {
     // The Settings row.
 
     public static String getSettingsTitle(Context context) {
-        return UiDensityPatch.isThai(context) ? "อัปเดต" : "Updates";
+        return UiDensityPatch.isIndonesian(context) ? "Pembaruan" : "Updates";
     }
 
     public static String getSettingsSummary(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
+        boolean indo = UiDensityPatch.isIndonesian(context);
         try {
-            String status = rowStatus(read(context), installed(), thai, System.currentTimeMillis(), TimeZone.getDefault());
+            String status = rowStatus(read(context), installed(), indo, System.currentTimeMillis(), TimeZone.getDefault());
             rowShown = status;
             return status;
         } catch (Throwable error) {
             ReportLog.w(TAG, "update row status failed", error);
-            return thai ? "แตะเพื่อดู" : "Tap for details";
+            return indo ? "Ketuk untuk melihat" : "Tap for details";
         }
     }
 
@@ -1041,8 +1041,8 @@ public final class UpdateCheck {
         }
     }
 
-    private static String rowNow(State state, boolean thai) {
-        return rowStatus(state, installed(), thai, System.currentTimeMillis(), TimeZone.getDefault());
+    private static String rowNow(State state, boolean indo) {
+        return rowStatus(state, installed(), indo, System.currentTimeMillis(), TimeZone.getDefault());
     }
 
     /** The dialog's "Download and install" line and the status line under it, and the APK they offer. */
@@ -1062,9 +1062,9 @@ public final class UpdateCheck {
          * Shows [offer] (null: hides the line). While an install runs, the line keeps the APK it shows (a "Check now"
          * meanwhile does not swap it) and this dialog follows the job's status, also when another dialog started it.
          */
-        void bind(Offer offer, boolean thai) {
+        void bind(Offer offer, boolean indo) {
             if (ApkInstaller.busy(context)) {
-                if (this.offer == null && offer != null) label(offer, thai);
+                if (this.offer == null && offer != null) label(offer, indo);
                 ApkInstaller.attach(context, this::show);
                 return;
             }
@@ -1072,16 +1072,16 @@ public final class UpdateCheck {
                 this.offer = null;
                 action.setVisibility(View.GONE);
             } else {
-                label(offer, thai);
+                label(offer, indo);
             }
             action.setEnabled(true);
             action.setAlpha(1f);
         }
 
-        private void label(Offer offer, boolean thai) {
+        private void label(Offer offer, boolean indo) {
             this.offer = offer;
             action.setVisibility(View.VISIBLE);
-            action.setText((thai ? "โหลดและติดตั้ง " : "Download and install ") + offer.version + " (" + ApkInstaller.megabytes(offer.size) + ")");
+            action.setText((indo ? "Unduh dan pasang " : "Download and install ") + offer.version + " (" + ApkInstaller.megabytes(offer.size) + ")");
         }
 
         /** The status line; while the job works the line cannot be tapped and a tap outside does not close the dialog. */
@@ -1098,7 +1098,7 @@ public final class UpdateCheck {
         openingSince = 0;
         try {
             if (host.isFinishing() || host.isDestroyed()) return;
-            boolean thai = UiDensityPatch.isThai(host);
+            boolean indo = UiDensityPatch.isIndonesian(host);
             String projectUrl = BuildConfig.MAPS_CAR_PROJECT_URL;
             String page = projectUrl + PAGE_ANCHOR;
             AlertDialog.Builder builder = new AlertDialog.Builder(host).setTitle(getSettingsTitle(host));
@@ -1115,14 +1115,14 @@ public final class UpdateCheck {
             if (code != null) {
                 ImageView image = new ImageView(views.themed);
                 image.setImageBitmap(ReportPatch.qrBitmap(code, layout.qrSide));
-                image.setContentDescription(thai ? "QR code ของหน้าโปรเจกต์" : "QR code of the project page");
+                image.setContentDescription(indo ? "Kode QR halaman proyek" : "QR code of the project page");
                 LinearLayout.LayoutParams imageLayout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 imageLayout.gravity = landscape ? Gravity.TOP : Gravity.CENTER_HORIZONTAL;
                 top.addView(image, imageLayout);
             }
             TextView message = views.text(15, views.secondary, false);
             message.setLineSpacing(0, 1.2f);
-            message.setText(message(state, installed(), thai, System.currentTimeMillis(), TimeZone.getDefault(), projectUrl, asks));
+            message.setText(message(state, installed(), indo, System.currentTimeMillis(), TimeZone.getDefault(), projectUrl, asks));
             // Under the text, beside the QR code when side by side.
             LinearLayout words = views.vertical();
             words.addView(message);
@@ -1135,11 +1135,11 @@ public final class UpdateCheck {
             words.addView(action);
             words.addView(status);
             InstallRow install = new InstallRow(host, action, status);
-            install.bind(installable(state, installed(), asks), thai);
+            install.bind(installable(state, installed(), asks), indo);
             action.setOnClickListener(view -> {
                 Offer offer = install.offer;
                 if (offer == null) return;
-                ApkInstaller.start(host, offer, thai, install::show);
+                ApkInstaller.start(host, offer, indo, install::show);
             });
             if (landscape) {
                 words.setPadding(code == null ? 0 : views.px(24), 0, 0, 0);
@@ -1150,8 +1150,8 @@ public final class UpdateCheck {
             }
             content.addView(top);
             CheckBox auto = new CheckBox(views.themed);
-            auto.setText(asks ? (thai ? "ตรวจอัตโนมัติวันละครั้ง (ติดต่อ GitHub และเซิร์ฟเวอร์รายงาน)" : "Check once a day (contacts GitHub and the report server)")
-                    : thai ? "ตรวจอัตโนมัติวันละครั้ง (ติดต่อ GitHub)" : "Check once a day (contacts GitHub)");
+            auto.setText(asks ? (indo ? "Periksa otomatis sekali sehari (menghubungi GitHub dan server laporan)" : "Check once a day (contacts GitHub and the report server)")
+                    : indo ? "Periksa otomatis sekali sehari (menghubungi GitHub)" : "Check once a day (contacts GitHub)");
             auto.setTextColor(views.primary);
             auto.setChecked(state.auto);
             auto.setMinHeight(views.px(48));
@@ -1159,11 +1159,11 @@ public final class UpdateCheck {
             // What the dialog shows, for the Settings row's subtitle after a change.
             State[] shown = {state};
             // The row's text as this dialog last knew it: a dialog never replaces a text it did not see.
-            String[] rowText = {rowBefore(state, thai)};
+            String[] rowText = {rowBefore(state, indo)};
             auto.setOnCheckedChangeListener((button, checked) -> {
                 shown[0].auto = checked;
                 setAuto(app, checked);
-                String after = rowNow(shown[0], thai);
+                String after = rowNow(shown[0], indo);
                 if (updateRow(host, container, rowText[0], after)) rowText[0] = after;
             });
             LinearLayout.LayoutParams autoLayout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1172,13 +1172,13 @@ public final class UpdateCheck {
             ScrollView root = new ScrollView(views.themed);
             root.addView(content);
             builder.setView(root)
-                    .setPositiveButton(thai ? "ปิด" : "Close", null)
+                    .setPositiveButton(indo ? "Tutup" : "Close", null)
                     // Its listener is set after show(), so the dialog stays open while it checks.
-                    .setNeutralButton(thai ? "ตรวจตอนนี้" : "Check now", null);
+                    .setNeutralButton(indo ? "Periksa sekarang" : "Check now", null);
             Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(page)).addCategory(Intent.CATEGORY_BROWSABLE)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (ReportPatch.hasBrowser(host, view)) {
-                builder.setNegativeButton(thai ? "เปิดในเบราว์เซอร์" : "Open in browser", (dialog, which) -> ReportPatch.openLink(host, view, thai));
+                builder.setNegativeButton(indo ? "Buka di browser" : "Open in browser", (dialog, which) -> ReportPatch.openLink(host, view, indo));
             }
             AlertDialog dialog = builder.create();
             install.dialog = dialog;
@@ -1190,7 +1190,7 @@ public final class UpdateCheck {
                     : "no APK to install") + ", signer " + (sameSigner == null ? "unreadable or not set" : sameSigner ? "same" : "different")
                     + ", " + layout.describe(views));
             Button check = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if (check != null) check.setOnClickListener(button -> checkFromDialog(host, container, dialog, message, check, shown, rowText, thai, asks, install));
+            if (check != null) check.setOnClickListener(button -> checkFromDialog(host, container, dialog, message, check, shown, rowText, indo, asks, install));
             openDialog = new WeakReference<>(dialog);
             openHost = new WeakReference<>(host);
             seen(app, state);
@@ -1204,10 +1204,10 @@ public final class UpdateCheck {
      * result. While a daily check runs, it waits for that one (up to 60 s) and shows what it stored.
      */
     private static void checkFromDialog(Activity host, View container, AlertDialog dialog, TextView message, Button button,
-                                        State[] shown, String[] rowText, boolean thai, boolean asks, InstallRow install) {
+                                        State[] shown, String[] rowText, boolean indo, boolean asks, InstallRow install) {
         boolean own = checking.compareAndSet(false, true);
         button.setEnabled(false);
-        button.setText(thai ? "กำลังตรวจ…" : "Checking…");
+        button.setText(indo ? "Memeriksa…" : "Checking…");
         Context app = host.getApplicationContext();
         try {
             Utils.runOnBackgroundThread(() -> {
@@ -1225,24 +1225,24 @@ public final class UpdateCheck {
                     if (own) checking.set(false);
                 }
                 State result = after != null ? after : read(app);
-                Utils.runOnMainThread(() -> showResult(host, container, dialog, message, button, shown, rowText, result, thai, asks, install));
+                Utils.runOnMainThread(() -> showResult(host, container, dialog, message, button, shown, rowText, result, indo, asks, install));
             });
         } catch (RuntimeException error) {
             if (own) checking.set(false);
             button.setEnabled(true);
-            button.setText(thai ? "ตรวจตอนนี้" : "Check now");
+            button.setText(indo ? "Periksa sekarang" : "Check now");
             ReportLog.w(TAG, "update check not started", error);
         }
     }
 
     private static void showResult(Activity host, View container, AlertDialog dialog, TextView message, Button button, State[] shown,
-                                   String[] rowText, State result, boolean thai, boolean asks, InstallRow install) {
+                                   String[] rowText, State result, boolean indo, boolean asks, InstallRow install) {
         try {
             Context app = host.getApplicationContext();
             shown[0] = result;
             boolean alive = !host.isFinishing() && !host.isDestroyed();
             if (alive) {
-                String after = rowNow(result, thai);
+                String after = rowNow(result, indo);
                 boolean set = updateRow(host, container, rowText[0], after);
                 // The result was read after the check, so it is never older than a text another dialog set: the
                 // row's latest text may be replaced too (the checkbox keeps to its own dialog's text).
@@ -1258,11 +1258,11 @@ public final class UpdateCheck {
                 Utils.runOnBackgroundThread(() -> notifyIfNewer(app, result));
                 return;
             }
-            message.setText(message(result, installed(), thai, System.currentTimeMillis(), TimeZone.getDefault(),
+            message.setText(message(result, installed(), indo, System.currentTimeMillis(), TimeZone.getDefault(),
                     BuildConfig.MAPS_CAR_PROJECT_URL, asks));
-            install.bind(installable(result, installed(), asks), thai);
+            install.bind(installable(result, installed(), asks), indo);
             button.setEnabled(true);
-            button.setText(thai ? "ตรวจตอนนี้" : "Check now");
+            button.setText(indo ? "Periksa sekarang" : "Check now");
             seen(app, result);
         } catch (RuntimeException error) {
             ReportLog.w(TAG, "update dialog not refreshed", error);
@@ -1270,9 +1270,9 @@ public final class UpdateCheck {
     }
 
     /** What the row shows: the text it was built with in this process, else what [state] gives. */
-    private static String rowBefore(State state, boolean thai) {
+    private static String rowBefore(State state, boolean indo) {
         String built = rowShown;
-        return built != null ? built : rowNow(state, thai);
+        return built != null ? built : rowNow(state, indo);
     }
 
     /**

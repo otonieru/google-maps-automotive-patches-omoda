@@ -430,20 +430,20 @@ public final class ColorScheme {
 
     /** Injection point: the row title. */
     public static String getSettingsTitle(Context context) {
-        return UiDensityPatch.isThai(context) ? "รูปแบบสี (Color scheme)" : "Color scheme";
+        return UiDensityPatch.isIndonesian(context) ? "Skema warna (Color scheme)" : "Color scheme";
     }
 
     /** Injection point: the row subtitle, the current choice. */
     public static String getSettingsSummary(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
+        boolean indo = UiDensityPatch.isIndonesian(context);
         if (!SafeMode.on(context, SafeMode.COLOR_SCHEME)) {
-            return (thai ? "ใช้สีของ Maps ชั่วคราว · สวิตช์ใน " : "Maps' colors for now · switch in ")
-                    + ReportPatch.reportPlace(context, thai);
+            return (indo ? "Sementara memakai warna Maps · sakelarnya di " : "Maps' colors for now · switch in ")
+                    + ReportPatch.reportPlace(context, indo);
         }
         // The row is built once per Settings screen, so it names the choice, not the colors at that moment.
         String chosen = stored(context);
         int[] window = storedTimes(context);
-        return choiceLabel(chosen, thai, window);
+        return choiceLabel(chosen, indo, window);
     }
 
     /**
@@ -466,13 +466,13 @@ public final class ColorScheme {
             return;
         }
         Activity host = activity;
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String current = stored(host);
         int[] window = storedTimes(host);
         String[] labels = new String[CHOICES.length];
         int checked = 0;
         for (int index = 0; index < CHOICES.length; index++) {
-            labels[index] = choiceLabel(CHOICES[index], thai, window);
+            labels[index] = choiceLabel(CHOICES[index], indo, window);
             if (CHOICES[index].equals(current)) checked = index;
         }
         new AlertDialog.Builder(host)
@@ -487,7 +487,7 @@ public final class ColorScheme {
                     if (CHOICES[which].equals(current)) return;
                     choose(host, CHOICES[which], null, container, shown);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
@@ -497,27 +497,27 @@ public final class ColorScheme {
      */
     private static void showTimes(Activity host, View container, String[] shown, int nightFrom, int dayFrom) {
         if (host.isFinishing() || host.isDestroyed()) return;
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String[] rows = {
-                (thai ? "สีกลางคืนตั้งแต่ " : "Night colors from ") + hhmm(nightFrom),
-                (thai ? "สีกลางวันตั้งแต่ " : "Day colors from ") + hhmm(dayFrom),
+                (indo ? "Warna malam mulai " : "Night colors from ") + hhmm(nightFrom),
+                (indo ? "Warna siang mulai " : "Day colors from ") + hhmm(dayFrom),
         };
         new AlertDialog.Builder(host)
-                .setTitle(thai ? "อัตโนมัติ (ตามเวลา)" : "Auto (time)")
+                .setTitle(indo ? "Otomatis (waktu)" : "Auto (time)")
                 .setItems(rows, (dialog, which) -> pickTime(host, container, shown, nightFrom, dayFrom, which == 0))
-                .setPositiveButton(thai ? "บันทึก" : "Save", (dialog, which) -> {
+                .setPositiveButton(indo ? "Simpan" : "Save", (dialog, which) -> {
                     if (validTimes(nightFrom, dayFrom)) {
                         choose(host, TIME, new int[]{nightFrom, dayFrom}, container, shown);
                         return;
                     }
                     new AlertDialog.Builder(host)
-                            .setMessage(thai ? "เวลาเริ่มสีกลางคืนกับสีกลางวันต้องไม่ตรงกัน"
+                            .setMessage(indo ? "Warna malam dan warna siang tidak boleh mulai di jam yang sama"
                                     : "Night colors and day colors cannot start at the same time.")
-                            .setPositiveButton(thai ? "ตกลง" : "OK", null)
+                            .setPositiveButton(indo ? "OK" : "OK", null)
                             .setOnDismissListener(message -> showTimes(host, container, shown, nightFrom, dayFrom))
                             .show();
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
@@ -539,16 +539,16 @@ public final class ColorScheme {
     }
 
     private static void pickHour(Activity host, View container, String[] shown, int nightFrom, int dayFrom, boolean night) {
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String[] hours = new String[24];
         for (int hour = 0; hour < hours.length; hour++) hours[hour] = hhmm(hour * 60);
         new AlertDialog.Builder(host)
-                .setTitle(night ? (thai ? "สีกลางคืนตั้งแต่" : "Night colors from") : (thai ? "สีกลางวันตั้งแต่" : "Day colors from"))
+                .setTitle(night ? (indo ? "Warna malam mulai" : "Night colors from") : (indo ? "Warna siang mulai" : "Day colors from"))
                 .setSingleChoiceItems(hours, (night ? nightFrom : dayFrom) / 60, (dialog, which) -> {
                     dialog.dismiss();
                     showTimes(host, container, shown, night ? which * 60 : nightFrom, night ? dayFrom : which * 60);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", (dialog, which) -> dialog.cancel())
+                .setNegativeButton(indo ? "Batal" : "Cancel", (dialog, which) -> dialog.cancel())
                 .setOnCancelListener(dialog -> showTimes(host, container, shown, nightFrom, dayFrom))
                 .show();
     }
@@ -575,16 +575,16 @@ public final class ColorScheme {
             refresh("choice " + chosen);
             return;
         }
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         int[] shownTimes = storedTimes(activity);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "บันทึกแล้ว จะใช้" + choiceLabel(chosen, true, shownTimes) + " เมื่อเปิด Color scheme อีกครั้งใน "
+                .setMessage(indo
+                        ? "Tersimpan. " + choiceLabel(chosen, true, shownTimes) + " dipakai setelah Color scheme dinyalakan lagi di "
                         + ReportPatch.reportPlace(activity, true)
                         : "Saved. " + choiceLabel(chosen, false, shownTimes) + " is used once Color scheme is switched on again in "
                         + ReportPatch.reportPlace(activity, false) + ".")
-                .setPositiveButton(thai ? "ตกลง" : "OK", null)
+                .setPositiveButton(indo ? "OK" : "OK", null)
                 .show();
     }
 
@@ -666,12 +666,12 @@ public final class ColorScheme {
     }
 
     /** The chooser's and the row's name of a choice; Auto (time) with its times ([window]). */
-    static String choiceLabel(String chosen, boolean thai, int[] window) {
-        if (DAY.equals(chosen)) return thai ? "กลางวัน" : "Day";
-        if (NIGHT.equals(chosen)) return thai ? "กลางคืน" : "Night";
+    static String choiceLabel(String chosen, boolean indo, int[] window) {
+        if (DAY.equals(chosen)) return indo ? "Siang" : "Day";
+        if (NIGHT.equals(chosen)) return indo ? "Malam" : "Night";
         if (TIME.equals(chosen)) {
-            return thai ? "อัตโนมัติ (ตามเวลา) · กลางคืน " + span(window) : "Auto (time) · night " + span(window);
+            return indo ? "Otomatis (waktu) · malam " + span(window) : "Auto (time) · night " + span(window);
         }
-        return thai ? "ตามระบบ (กลางวัน/กลางคืนของจอ)" : "System (head unit day/night)";
+        return indo ? "Sistem (siang/malam head unit)" : "System (head unit day/night)";
     }
 }

@@ -65,7 +65,7 @@ final class ReportBuilder {
     // A cut crash file: its start and end with "\n…\n" between, 49,152 characters in all.
     private static final int CRASH_MAX_CHARS = 48 * 1024, CRASH_HEAD_CHARS = 40 * 1024,
             CRASH_TAIL_CHARS = CRASH_MAX_CHARS - CRASH_HEAD_CHARS - 3;
-    /** Room kept for the comment (2,000 characters, about 6 KB in Thai) and the consent. */
+    /** Room kept for the comment (2,000 characters, about 6 KB in non-Latin scripts) and the consent. */
     private static final int COMMENT_RESERVE_BYTES = 8 * 1024;
     private static final long LOG_WINDOW_MS = 3 * ReportStore.DAY_MS;
     private static final String PROVIDER_PACKAGE = "app.revanced.android.gms";
@@ -149,7 +149,7 @@ final class ReportBuilder {
      * The body to queue: the draft with the redacted comment, the consent (now) and the redaction
      * counts. Null when it cannot fit without the comment or every crash.
      */
-    static byte[] finish(Draft draft, String comment, boolean thai) throws JSONException {
+    static byte[] finish(Draft draft, String comment, boolean indo) throws JSONException {
         JSONObject report = draft.report;
         String text = comment == null ? "" : comment.trim();
         if (text.codePointCount(0, text.length()) > MAX_COMMENT_CHARS) {
@@ -158,7 +158,7 @@ final class ReportBuilder {
         report.put("comment", text.isEmpty() ? JSONObject.NULL : draft.redactor.redact(text));
         report.put("consent", new JSONObject()
                 .put("text_version", CONSENT_TEXT_VERSION)
-                .put("language", thai ? "th" : "en")
+                .put("language", indo ? "id" : "en")
                 .put("accepted_at", formatUtc(System.currentTimeMillis())));
         JSONObject counts = new JSONObject();
         for (Map.Entry<String, Integer> count : draft.redactor.counts().entrySet()) {

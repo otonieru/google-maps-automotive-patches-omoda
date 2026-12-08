@@ -214,20 +214,20 @@ public final class CarName {
 
     /** The name editor's title. */
     private static String editorTitle(Context context) {
-        return UiDensityPatch.isThai(context) ? "ชื่อรถสำหรับ Send to car" : "Car name for Send to car";
+        return UiDensityPatch.isIndonesian(context) ? "Nama mobil untuk Send to car" : "Car name for Send to car";
     }
 
     /** Injection point: the row subtitle, the last status check and the name phone Maps gets. */
     public static String getSettingsSummary(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
+        boolean indo = UiDensityPatch.isIndonesian(context);
         if (!SafeMode.on(context, SafeMode.SEND_TO_CAR)) {
-            return (thai ? "ใช้ชื่อของ Maps ชั่วคราว · สวิตช์ใน " : "Maps' name for now · switch in ")
-                    + ReportPatch.reportPlace(context, thai);
+            return (indo ? "Sementara memakai nama dari Maps · sakelarnya di " : "Maps' name for now · switch in ")
+                    + ReportPatch.reportPlace(context, indo);
         }
         String name = storedName(context);
-        String shown = name != null ? name : mapsName(context) + (thai ? " (ชื่อของ Maps)" : " (Maps' name)");
+        String shown = name != null ? name : mapsName(context) + (indo ? " (nama dari Maps)" : " (Maps' name)");
         // The status first: a long name is cut at the row's end.
-        return SendToCarStatus.rowStatus(context, thai) + " · " + shown;
+        return SendToCarStatus.rowStatus(context, indo) + " · " + shown;
     }
 
     /**
@@ -246,7 +246,7 @@ public final class CarName {
             return;
         }
         Activity host = activity;
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String current = storedName(host);
 
         EditText input = new EditText(host);
@@ -266,17 +266,17 @@ public final class CarName {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(host)
                 .setTitle(editorTitle(host))
-                .setMessage(thai
-                        ? "Google Maps ในมือถือแสดงชื่อนี้สำหรับรถคันนี้ ในหน้าเส้นทางและในส่งไปที่รถยนต์ ชื่อนี้เก็บในบัญชี"
-                        + " Google ของคุณ จึงไม่ควรใส่ชื่อคนหรือเลขทะเบียนรถ เว้นว่างไว้เพื่อใช้ชื่อของ Maps"
+                .setMessage(indo
+                        ? "Google Maps di HP menampilkan nama ini untuk mobil ini, di petunjuk arah dan di Kirim ke mobil. Nama ini disimpan di akun"
+                        + " Google Anda, jadi jangan isi nama orang atau nomor polisi. Kosongkan untuk memakai nama dari Maps"
                         : "Phone Google Maps shows this name for the car in directions and in Send to car. It is saved"
                         + " in your Google account, so leave out people's names and the plate number. Leave it empty"
                         + " to use Maps' own name.")
                 .setView(frame)
-                .setPositiveButton(thai ? "บันทึก" : "Save", (dialog, which) -> saveTyped(host, input.getText().toString(), current))
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null);
+                .setPositiveButton(indo ? "Simpan" : "Save", (dialog, which) -> saveTyped(host, input.getText().toString(), current))
+                .setNegativeButton(indo ? "Batal" : "Cancel", null);
         if (current != null) {
-            builder.setNeutralButton(thai ? "ใช้ชื่อของ Maps" : "Use Maps' name", (dialog, which) -> save(host, null, current));
+            builder.setNeutralButton(indo ? "Pakai nama dari Maps" : "Use Maps' name", (dialog, which) -> save(host, null, current));
         }
         AlertDialog dialog = builder.create();
         // Typed text is lost on an outside tap; Cancel and Back still close it.
@@ -295,8 +295,8 @@ public final class CarName {
         String name = sanitize(typed);
         if (name == null && typed != null && !isBlank(typed)) {
             // Only invisible characters: keep the name there was.
-            toast(activity, UiDensityPatch.isThai(activity)
-                    ? "ชื่อนี้ไม่มีตัวอักษรที่มองเห็นได้ จึงไม่ได้บันทึก" : "The name has no visible characters, so it was not saved.");
+            toast(activity, UiDensityPatch.isIndonesian(activity)
+                    ? "Nama ini tidak berisi huruf yang terlihat, jadi tidak disimpan" : "The name has no visible characters, so it was not saved.");
             return;
         }
         save(activity, name, current);
@@ -309,41 +309,41 @@ public final class CarName {
         boolean saved = (name == null ? editor.remove(KEY_NAME) : editor.putString(KEY_NAME, name)).commit();
         ReportLog.i(TAG, (name == null ? "car name cleared, Maps' own again" : "car name set (" + name.length() + " characters)")
                 + ", saved " + saved);
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         if (SafeMode.on(activity, SafeMode.SEND_TO_CAR)) {
             confirmRestart(activity);
         } else if (name == null) {
             // Maps' own name is what goes up while Send to car is off anyway.
-            toast(activity, thai ? "บันทึกแล้ว" : "Saved.");
+            toast(activity, indo ? "Tersimpan" : "Saved.");
         } else {
             new AlertDialog.Builder(activity)
                     .setTitle(editorTitle(activity))
-                    .setMessage(thai
-                            ? "บันทึกแล้ว จะใช้ชื่อนี้เมื่อเปิด Send to car อีกครั้งใน " + ReportPatch.reportPlace(activity, true)
+                    .setMessage(indo
+                            ? "Tersimpan. Nama ini dipakai setelah Send to car dinyalakan lagi di " + ReportPatch.reportPlace(activity, true)
                             : "Saved. This name is used once Send to car is switched on again in "
                             + ReportPatch.reportPlace(activity, false) + ".")
-                    .setPositiveButton(thai ? "ตกลง" : "OK", null)
+                    .setPositiveButton(indo ? "OK" : "OK", null)
                     .show();
         }
     }
 
     // Maps sends the vehicle info about 20 s after it starts; a restart sends the new name now.
     private static void confirmRestart(Activity activity) {
-        boolean thai = UiDensityPatch.isThai(activity);
-        String later = thai ? "บันทึกแล้ว จะส่งชื่อตอนเปิดแอปครั้งถัดไป" : "Saved. The name is sent at the next start.";
+        boolean indo = UiDensityPatch.isIndonesian(activity);
+        String later = indo ? "Tersimpan. Nama dikirim saat aplikasi dibuka berikutnya" : "Saved. The name is sent at the next start.";
         new AlertDialog.Builder(activity)
                 .setTitle(editorTitle(activity))
-                .setMessage(thai
-                        ? "บันทึกแล้ว แอปส่งชื่อขึ้นบัญชี Google ราว 20 วินาทีหลังเริ่ม เริ่มใหม่ตอนนี้เลยไหม"
-                        + " (การนำทางที่กำลังทำงานจะหยุด) ไม่อย่างนั้นจะส่งตอนเปิดครั้งถัดไป"
+                .setMessage(indo
+                        ? "Tersimpan. Aplikasi mengirim nama ke akun Google sekitar 20 detik setelah mulai. Mulai ulang sekarang?"
+                        + " (navigasi yang berjalan akan berhenti) Kalau tidak, nama dikirim saat aplikasi dibuka berikutnya"
                         : "Saved. The app sends the name to your Google account about 20 s after it starts. Restart now"
                         + " (active navigation stops), or it is sent at the next start.")
-                .setPositiveButton(thai ? "เริ่มใหม่" : "Restart", (dialog, which) -> {
+                .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
                     ReportLog.i(TAG, "restarting for the car name");
                     Utils.restartApp(activity);
                 })
                 // The Settings row keeps its old text until Settings opens again, so Later and Back say it was saved.
-                .setNegativeButton(thai ? "ภายหลัง" : "Later", (dialog, which) -> toast(activity, later))
+                .setNegativeButton(indo ? "Nanti" : "Later", (dialog, which) -> toast(activity, later))
                 .setOnCancelListener(dialog -> toast(activity, later))
                 .show();
     }

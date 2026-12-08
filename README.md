@@ -11,7 +11,7 @@ Works best with **MyLauncher**: its *Day & night* setting switches the head unit
 ### Screen
 
 - **UI density**: Fits the car layout to the 160 dpi screen and to split screen.
-- **Language**: English, Thai or Bahasa Indonesia for this app, whatever the head unit's language.
+- **Language**: English, Thai or Bahasa Indonesia for this app, whatever the head unit's language. The patch's own rows, dialogs and report screen are in Bahasa Indonesia when it is chosen (or when the head unit itself is in Indonesian), else in English.
 - **Driver side**: Puts Maps' cards on the driver's side (choose Right-hand drive on a right-hand-drive Omoda).
 - **Color scheme**: System (default) uses the head unit's day/night mode. Auto (time) uses night colors between two times you set, 18:00 to 06:00 by default. Day and Night are fixed.
 - **3D buildings** in the map layer menu.

@@ -41,14 +41,14 @@ public final class ReportActivity extends Activity {
         // The manifest gives no theme, so the window would take Maps' application theme.
         setTheme(android.R.style.Theme_DeviceDefault);
         super.onCreate(savedInstanceState);
-        boolean thai = UiDensityPatch.isThai(this);
+        boolean indo = UiDensityPatch.isIndonesian(this);
         String name = ReportPatch.reportName(this);
-        setTitle(thai || name == null ? ReportPatch.getSettingsTitle(this) : name);
+        setTitle(indo || name == null ? ReportPatch.getSettingsTitle(this) : name);
         ActionBar bar = getActionBar();
         if (bar != null) {
             bar.setDisplayHomeAsUpEnabled(true);
             // The versions an issue asks for, always in view.
-            bar.setSubtitle(ReportPatch.versions(this, thai));
+            bar.setSubtitle(ReportPatch.versions(this, indo));
         }
         ReportUploader.start(getApplicationContext());
         refresh = ReportPatch.attachScreen(this);

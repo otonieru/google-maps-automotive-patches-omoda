@@ -16,7 +16,8 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * The app's language, chosen in Maps' Settings (row "Language"): the system's (the default), English, Thai or
- * Bahasa Indonesia.
+ * Bahasa Indonesia. The patch's own texts (rows, dialogs, report screen) are in Bahasa Indonesia when it is chosen,
+ * or with the system's language on an Indonesian head unit, else in English.
  * <p>
  * Maps follows the head unit's language, and a head unit offers few. The chosen language goes into the
  * configuration override that carries the UI density ({@link UiDensityPatch#wrap}), so the Application and each
@@ -168,13 +169,13 @@ public final class AppLanguage {
     }
 
     /**
-     * For {@link UiDensityPatch#isThai}: whether the extension's own texts are Thai, from the language in use;
+     * For {@link UiDensityPatch#isIndonesian}: whether the extension's own texts are Indonesian, from the language in use;
      * null with the system's language, where the context decides. A context that was never wrapped (a service,
      * a view's context) so gets the same language as the screens.
      */
-    static Boolean thai(Context context) {
+    static Boolean indo(Context context) {
         String language = textLanguage(context);
-        return language == null || SYSTEM.equals(language) ? null : Boolean.valueOf("th".equals(language));
+        return language == null || SYSTEM.equals(language) ? null : Boolean.valueOf("id".equals(language));
     }
 
     // The language in use: what this process applied; in the report screen's process, what the screen read when it
@@ -253,15 +254,15 @@ public final class AppLanguage {
 
     /** Injection point: the row title. */
     public static String getSettingsTitle(Context context) {
-        return UiDensityPatch.isThai(context) ? "ภาษา (Language)" : "Language";
+        return UiDensityPatch.isIndonesian(context) ? "Bahasa (Language)" : "Language";
     }
 
     /** Injection point: the row subtitle, the current choice. */
     public static String getSettingsSummary(Context context) {
-        boolean thai = UiDensityPatch.isThai(context);
+        boolean indo = UiDensityPatch.isIndonesian(context);
         if (!SafeMode.on(context, SafeMode.LANGUAGE)) {
-            return (thai ? "ใช้ภาษาของระบบชั่วคราว · สวิตช์ใน " : "System language for now · switch in ")
-                    + ReportPatch.reportPlace(context, thai);
+            return (indo ? "Sementara memakai bahasa sistem · sakelarnya di " : "System language for now · switch in ")
+                    + ReportPatch.reportPlace(context, indo);
         }
         return choiceLabel(context, stored(context));
     }
@@ -282,7 +283,7 @@ public final class AppLanguage {
             return;
         }
         Activity host = activity;
-        boolean thai = UiDensityPatch.isThai(host);
+        boolean indo = UiDensityPatch.isIndonesian(host);
         String current = stored(host);
         String[] labels = new String[CHOICES.length];
         int checked = 0;
@@ -298,7 +299,7 @@ public final class AppLanguage {
                     if (SafeMode.on(host, SafeMode.LANGUAGE)) confirmRestart(host, CHOICES[which]);
                     else saveForLater(host, CHOICES[which]);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
@@ -308,33 +309,33 @@ public final class AppLanguage {
         boolean saved = save(activity, language);
         ReportLog.i(TAG, "Language set to " + language + " (saved " + saved + ") while switched off, no restart");
         ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         String label = choiceLabel(activity, language);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "บันทึกแล้ว จะใช้ " + label + " เมื่อเปิด Language อีกครั้งใน " + ReportPatch.reportPlace(activity, true)
+                .setMessage(indo
+                        ? "Tersimpan. " + label + " dipakai setelah Language dinyalakan lagi di " + ReportPatch.reportPlace(activity, true)
                         : "Saved. " + label + " is used once Language is switched on again in "
                         + ReportPatch.reportPlace(activity, false) + ".")
-                .setPositiveButton(thai ? "ตกลง" : "OK", null)
+                .setPositiveButton(indo ? "OK" : "OK", null)
                 .show();
     }
 
     // The language is applied when contexts are created, so the app restarts to use a new choice.
     private static void confirmRestart(Activity activity, String language) {
-        boolean thai = UiDensityPatch.isThai(activity);
+        boolean indo = UiDensityPatch.isIndonesian(activity);
         String label = choiceLabel(activity, language);
         new AlertDialog.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(thai
-                        ? "Maps จะเริ่มใหม่เพื่อใช้ " + label + " การนำทางที่กำลังทำงานจะหยุด"
+                .setMessage(indo
+                        ? "Maps dimulai ulang untuk memakai " + label + ". Navigasi yang berjalan akan berhenti"
                         : "Maps restarts to use " + label + ". Active navigation stops.")
-                .setPositiveButton(thai ? "เริ่มใหม่" : "Restart", (dialog, which) -> {
+                .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
                     boolean saved = save(activity, language);
                     ReportLog.i(TAG, "Language set to " + language + " (saved " + saved + "), restarting");
                     Utils.restartApp(activity);
                 })
-                .setNegativeButton(thai ? "ยกเลิก" : "Cancel", null)
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
                 .show();
     }
 
@@ -355,7 +356,7 @@ public final class AppLanguage {
         if ("id".equals(language)) return "Bahasa Indonesia";
         Locale system = system(context);
         String name = system == null ? "" : system.getDisplayLanguage(system);
-        String label = UiDensityPatch.isThai(context) ? "ตามระบบ" : "System";
+        String label = UiDensityPatch.isIndonesian(context) ? "Sistem" : "System";
         return name == null || name.isEmpty() ? label : label + " (" + name + ")";
     }
 }
