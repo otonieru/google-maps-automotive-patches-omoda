@@ -2,7 +2,6 @@ package app.morphe.extension.mapsautomotive.patches;
 
 import android.location.Location;
 import android.os.SystemClock;
-import android.util.Log;
 
 /**
  * Hold heading when stopped (fork patch).
@@ -23,6 +22,10 @@ import android.util.Log;
  * </ul>
  * Driving is unaffected: above the threshold the real GPS bearing is used as before. The incoming
  * {@link Location} is mutated in place; only real GPS fixes (those with accuracy) are touched.
+ * <p>
+ * With the car's own speed ({@link CarSpeed}, no GPS lag): the car counts as stopped the moment its wheel speed is
+ * under {@link #CAR_STOPPED_MPS}, even while the lagging GPS still reports movement, and such a fix also gets speed 0.
+ * A new heading is latched only while both the car and the GPS say moving. Without a car reading, GPS speed only.
  */
 @SuppressWarnings("unused")
 public final class HoldBearingPatch {
@@ -35,6 +38,13 @@ public final class HoldBearingPatch {
     /** Bearing accuracy stamped on a held fix so Maps treats the heading as reliable. */
     private static final float HELD_ACC_DEG = 8.0f;
 
+    /** ~1 km/h of wheel speed: the car is standing still. */
+    private static final float CAR_STOPPED_MPS = 0.3f;
+    /** GPS speed (~25 km/h) that a car reading of "stopped" cannot be right against, for {@link #DISAGREE_MS}. */
+    private static final float GPS_CLEARLY_MOVING_MPS = 7f;
+    private static final long DISAGREE_MS = 10_000;
+
+    private static long disagreeSince = -1;
     private static float lastBearing;
     private static boolean have;
     private static long lastSet;
@@ -48,18 +58,32 @@ public final class HoldBearingPatch {
             if (location == null || !location.hasAccuracy()) return location;   // real GPS fixes only
             float speed = location.hasSpeed() ? location.getSpeed() : -1f;
             long now = SystemClock.elapsedRealtime();
+            Float car = CarSpeed.mps();
+            boolean carStopped = car != null && car < CAR_STOPPED_MPS;
+            if (carStopped && speed >= GPS_CLEARLY_MOVING_MPS) {
+                if (disagreeSince < 0) disagreeSince = now;
+                else if (now - disagreeSince >= DISAGREE_MS) {
+                    CarSpeed.distrust("0 km/h while the GPS says " + Math.round(speed * 3.6f) + " km/h");
+                    carStopped = false;
+                    car = null;
+                }
+            } else {
+                disagreeSince = -1;
+            }
+            boolean moving = speed >= MOVING_MIN_MPS && (car == null || car >= MOVING_MIN_MPS);
 
-            if (speed >= MOVING_MIN_MPS && location.hasBearing()) {
+            if (moving && !carStopped && location.hasBearing()) {
                 lastBearing = location.getBearing();
                 lastSet = now;
                 have = true;
             } else if (have && (now - lastSet) <= HOLD_MAX_MS
-                    && (!location.hasBearing() || speed < MOVING_MIN_MPS)) {
+                    && (carStopped || !location.hasBearing() || speed < MOVING_MIN_MPS)) {
                 location.setBearing(lastBearing);
                 location.setBearingAccuracyDegrees(HELD_ACC_DEG);
+                if (carStopped && location.hasSpeed()) location.setSpeed(0f);
             }
         } catch (Throwable t) {
-            Log.w(TAG, "fix failed", t);
+            ReportLog.w(TAG, "fix failed", t);
         }
         return location;
     }

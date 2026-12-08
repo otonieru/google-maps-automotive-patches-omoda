@@ -27,7 +27,8 @@ private val CONVERTER_CALLS = setOf(
 val holdHeadingPatch = bytecodePatch(
     name = "Hold heading when stopped",
     description = "Keeps the map heading steady when the car is stationary by re-using the last GPS " +
-        "course, for head units with no compass. Only affects speeds below ~5 km/h; normal driving is unchanged.",
+        "course, for head units with no compass. Only affects speeds below ~5 km/h; normal driving is unchanged. " +
+        "Uses the car's own speed when Maps may read it (asked once), so the map stops turning the moment the car stops.",
     default = true,
 ) {
     compatibleWith(compatibility)
