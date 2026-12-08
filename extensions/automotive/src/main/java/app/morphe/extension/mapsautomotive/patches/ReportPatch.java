@@ -56,7 +56,7 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * The problem report: the report screen ({@link ReportActivity}, "Report" and the app's name in the
- * launcher) and its row in Maps' Settings, after BYD battery. The user builds a report of the app's own state and logs
+ * launcher) and its row in Maps' Settings. The user builds a report of the app's own state and logs
  * ({@link ReportBuilder}), sees all of it, and only Send queues it for the developer's server
  * ({@link ReportUploader}). The screen lists queued and sent reports with their IDs and deletes them,
  * and holds the feature switches and safe mode ({@link SafeMode}). The server URL and app key are set
@@ -128,7 +128,7 @@ public final class ReportPatch {
      */
     private static void setLauncherEntry(Context context) {
         try {
-            boolean on = !BydBatteryPatch.tsAdapterCar();
+            boolean on = true;
             PackageManager manager = context.getPackageManager();
             ComponentName entry = new ComponentName(context, LAUNCHER_ENTRY);
             int state = on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
@@ -146,10 +146,8 @@ public final class ReportPatch {
      * cannot be read.
      */
     static String reportPlace(Context context, boolean thai) {
-        if (!BydBatteryPatch.tsAdapterCar()) {
-            String name = reportName(context);
-            if (name != null) return name;
-        }
+        String name = reportName(context);
+        if (name != null) return name;
         return thai ? "การตั้งค่า > รายงานปัญหา" : "Settings > Report a problem";
     }
 
@@ -670,10 +668,7 @@ public final class ReportPatch {
             case SafeMode.COLOR_SCHEME: return thai ? "รูปแบบสี (Color scheme)" : "Color scheme";
             case SafeMode.CLUSTER_SATELLITE: return thai ? "ดาวเทียมบนแผนที่หน้าปัด" : "Satellite on the cluster map";
             case SafeMode.BUILDINGS_3D: return thai ? "อาคาร 3 มิติ (3D buildings)" : "3D buildings";
-            case SafeMode.BYD_BATTERY: return thai ? "แบตเตอรี่รถ BYD (EV)" : "BYD battery (EV)";
             case SafeMode.SEND_TO_CAR: return "Send to car";
-            case SafeMode.LOCATION_LOCKOUT_DELAY: return thai ? "แก้ตำแหน่งกะพริบของ BYD" : "BYD location flicker fix";
-            case SafeMode.BYD_NAVIGATION_VOLUME: return thai ? "ระดับเสียงนำทางของ BYD" : "BYD navigation volume";
             case SafeMode.TTS_WARMUP: return thai ? "เตรียมเสียงนำทางล่วงหน้า (TTS)" : "Voice guidance warm-up (TTS)";
             case SafeMode.WINDOW_REFRESH: return thai ? "ปรับเลย์เอาต์เมื่อแบ่งจอ" : "Split-screen layout refresh";
             default: return thai ? "แถวเสริมใน Settings" : "Extra rows in Settings";
@@ -688,10 +683,7 @@ public final class ReportPatch {
             case SafeMode.COLOR_SCHEME: return thai ? "ใช้สีของ Maps" : "Maps' colors";
             case SafeMode.CLUSTER_SATELLITE: return thai ? "แผนที่หน้าปัดไม่แสดงดาวเทียม" : "no satellite on the cluster map";
             case SafeMode.BUILDINGS_3D: return thai ? "ชั้นแผนที่ไม่มีอาคาร 3 มิติ" : "no 3D buildings in the map layers";
-            case SafeMode.BYD_BATTERY: return thai ? "ไม่ส่งแบตเตอรี่ให้ Maps ไม่มีหน้าจอ EV" : "no battery for Maps, no EV screens";
             case SafeMode.SEND_TO_CAR: return thai ? "รับทริปจากมือถือไม่ได้ และมือถือเห็นชื่อรถของ Maps" : "trips from the phone do not arrive, and phone Maps shows Maps' car name";
-            case SafeMode.LOCATION_LOCKOUT_DELAY: return thai ? "หน้าจอตำแหน่งปิดกะพริบเมื่อ GPS หลุด" : "the location lockout flashes when GPS drops";
-            case SafeMode.BYD_NAVIGATION_VOLUME: return thai ? "เสียงนำทางใช้ระดับเสียงเพลง" : "voice guidance follows the media volume";
             case SafeMode.TTS_WARMUP: return thai ? "เสียงนำทางแรกอาจเป็นเสียงสำรอง" : "the first prompt may use the canned voice";
             case SafeMode.WINDOW_REFRESH: return thai ? "การ์ดอาจใหญ่เกินหลังแบ่งจอ" : "cards may stay too large after a split-screen change";
             default: return thai ? "Settings ของ Maps ไม่มีแถวเสริม" : "Maps' Settings without the extra rows";
@@ -890,22 +882,10 @@ public final class ReportPatch {
 
     private static CharSequence summary(JSONObject report, boolean thai) {
         SpannableStringBuilder text = new SpannableStringBuilder();
-        JSONObject app = object(report, "app"), device = object(report, "device"), byd = report.optJSONObject("byd"),
-                battery = object(report, "battery"), ui = object(report, "ui"), window = object(ui, "window");
+        JSONObject app = object(report, "app"), device = object(report, "device"), ui = object(report, "ui"), window = object(ui, "window");
         line(text, thai ? "แอป" : "App", app.optString("version_name") + (thai ? " · แพตช์ " : " · patches ") + app.optString("patches_version"));
         line(text, thai ? "อุปกรณ์" : "Device", device.optString("manufacturer") + " " + device.optString("model")
                 + " · Android " + device.optString("android_release"));
-        line(text, thai ? "รถ BYD" : "BYD car", byd == null ? (thai ? "ไม่ใช่รถ BYD" : "not a BYD")
-                : byd.isNull("model_id") ? (thai ? "อ่านรหัสรุ่นไม่ได้" : "model id unreadable")
-                : (thai ? "รหัสรุ่น " : "model id ") + byd.optInt("model_id") + ("tested".equals(byd.optString("model_support"))
-                ? (thai ? " · ทดสอบแล้ว" : " · tested") : "reported".equals(byd.optString("model_support"))
-                ? (thai ? " · มีรายงานว่าใช้ได้" : " · reported working") : (thai ? " · ยังไม่ได้ทดสอบ" : " · untested")));
-        String batteryText = report.isNull("battery") ? "–"
-                : !battery.optBoolean("enabled") ? (thai ? "ปิด" : "off")
-                : !battery.optBoolean("active") ? (thai ? "เปิด · ไม่พบระบบรถ BYD" : "on · no BYD vehicle system")
-                : battery.isNull("soc") ? (thai ? "เปิด · รอข้อมูล" : "on · waiting for data")
-                : String.format(Locale.ROOT, thai ? "เปิด · แบต %.0f%%" : "on · battery %.0f%%", battery.optDouble("soc"));
-        line(text, "BYD battery", batteryText);
         String screen = window.isNull("decor_width_px") ? "–" : window.optInt("decor_width_px") + "×" + window.optInt("decor_height_px");
         if (window.optBoolean("multi_window")) screen += thai ? " · แบ่งจอ" : " · split screen";
         if (!ui.isNull("density_applied_dpi")) screen += " · " + ui.optInt("density_applied_dpi") + " dpi";
@@ -964,9 +944,7 @@ public final class ReportPatch {
         text.setSpan(new StyleSpan(Typeface.BOLD), 0, heading.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         text.append('\n').append(thai
                 ? "ข้อมูลที่ส่ง: รุ่นแอปและแพตช์ รุ่นอุปกรณ์และ Android ขนาด memory page ระบบรถของเครื่อง (Android Automotive,"
-                + " SDK ของรถ, system library) รหัสรุ่นและเวอร์ชันซอฟต์แวร์ของรถ BYD สถานะ BYD battery พร้อมสรุปการขับ (เวลา ระยะทาง ความเร็ว พลังงาน อุณหภูมิ ทางขึ้นลง)"
-                + " ค่าแบตเมื่อถึงที่ Maps ทำนายระหว่างนำทาง (พร้อมระยะทางและเวลาที่เหลือ) สถานะแอร์ กระแส แรงดันและกำลังไฟของแบต และสัดส่วนพลังงานของทริปจากรถ"
-                + " ไฟหน้า และหน้าจอ"
+                + " SDK ของรถ, system library) และหน้าจอ"
                 + " การตั้งค่าฟีเจอร์เสริม แอปที่อาจรบกวน (Google Maps, Google Play services)"
                 + " การยกเว้นการประหยัดแบตของแอปและ MicroG-RE จำนวน push token ของแอปและอายุของอันล่าสุด (ไม่ส่งตัว token)"
                 + " ประเภทเครือข่ายและการเข้าถึงอินเทอร์เน็ต (ไม่มีชื่อ Wi-Fi หรือ IP) เวลาบูตและเวลาที่เครื่องหลับ บันทึกการทำงานของแอป"
@@ -979,10 +957,7 @@ public final class ReportPatch {
                 + "ลบรายงานได้ทุกเมื่อที่ " + reportPlace(context, true) + " หรือแจ้งรหัสรายงานที่ GitHub Issues ของโปรเจกต์\n"
                 + "กด \"ส่ง\" เพื่อยินยอม"
                 : "Sent: app and patch versions, device and Android version, memory page size, the car platform (Android"
-                + " Automotive, car SDKs, system libraries), BYD model id and head unit software version, BYD battery"
-                + " with drive summaries (times, distance, speeds, energy, temperatures, climb), Maps' battery-on-arrival forecasts"
-                + " (with the distance and time left), A/C state, battery current, voltage and power, and the car's split of the trip energy,"
-                + " headlight and window state, the extra features' settings, other apps that may interfere (Google Maps, Google Play"
+                + " Automotive, car SDKs, system libraries), window state, the extra features' settings, other apps that may interfere (Google Maps, Google Play"
                 + " services), whether the app and MicroG-RE are exempt from battery optimization, how many push tokens the app"
                 + " holds and how old the newest is (not the tokens), the network type and whether it reaches the internet (no"
                 + " Wi-Fi name or IP address), when the head unit booted and how long it slept, the app's own logs from the last 3 days at most, the warning and error lines the app's main"

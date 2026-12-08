@@ -32,8 +32,7 @@ import java.util.logging.Logger
 // (or the car maker's cluster settings ask for it, which BYD does not send). Some BYD head units (the
 // Dolphin's) keep the system in night mode all day; on others the car's day/night setting switches it.
 // The controller's one read of the system night flag, in its configuration update, passes through
-// ColorScheme.night, which gives Day, Night or, for Auto, the car's low beam (Maps' own value when the
-// light cannot be read). The patch adds an interface method to the controller that runs that update
+// ColorScheme.night, which gives Day, Night, Auto (time) or, for System, Maps' own value. The patch adds an interface method to the controller that runs that update
 // again and, when the controller's stored night value changed, makes the call that refreshes Maps'
 // screens, the one Maps makes after a night change from the cluster settings. Maps' cards take their
 // colors when they are bound, so without it they kept the old colors until Maps was opened again (a real

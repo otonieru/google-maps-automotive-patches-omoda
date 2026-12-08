@@ -50,14 +50,14 @@ import java.util.logging.Logger
 // Car.createCar without android.car. No exit as the system user where an Android Automotive build
 // runs apps as user 0 (DiLink 5). UI density chosen in Maps' Settings instead of a patch option.
 // Driver side chosen in Maps' Settings: the side of Maps' cards and map buttons (DriverSidePatch.kt).
-// Color scheme chosen in Maps' Settings: day or night colors, Auto from the car's low beam (ColorSchemePatch.kt).
+// Color scheme chosen in Maps' Settings: System, Auto (time), Day or Night (ColorSchemePatch.kt).
 // The cluster map's colors and satellite layer follow the main map (ClusterNightPatch.kt, ClusterLayersPatch.kt).
 // Cronet telemetry off (its logger uses the API 30 StatsEvent).
 // Report a problem (ReportPatch in the extension): a Settings row and its own screen outside Maps,
 // with safe mode and the feature switches (SafeMode), and a launcher icon of its own.
-// Separate patches that depend on this one: BYD battery (BydBatteryPatch.kt), Send to car
-// (SendToCarPatch.kt), the BYD location flicker fix (LocationLockoutPatch.kt), the BYD navigation
-// volume (BydNavigationVolumePatch.kt) and 3D buildings (Buildings3dPatch.kt).
+// Separate patches that depend on this one: Send to car (SendToCarPatch.kt) and 3D buildings
+// (Buildings3dPatch.kt). This fork targets the Chery Omoda head unit (Android 10, API 29); the BYD-only
+// patches of the upstream project (BYD battery, location flicker fix, navigation volume, Android 9) are removed.
 
 internal const val ORIGINAL_PACKAGE_NAME = "com.google.android.apps.maps"
 internal const val PATCHED_PACKAGE_NAME = "app.morphe.android.apps.maps.automotive"

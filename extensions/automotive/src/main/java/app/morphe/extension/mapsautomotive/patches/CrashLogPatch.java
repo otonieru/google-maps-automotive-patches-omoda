@@ -355,7 +355,6 @@ public final class CrashLogPatch {
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")\n"
                 + "Android: " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), build " + Build.DISPLAY + "\n"
                 + "ABIs: " + Arrays.toString(Build.SUPPORTED_ABIS) + "\n"
-                + "Car: " + BydBatteryPatch.describeCar() + "\n"
                 + "Screen: " + describeScreen(context) + "\n";
     }
 

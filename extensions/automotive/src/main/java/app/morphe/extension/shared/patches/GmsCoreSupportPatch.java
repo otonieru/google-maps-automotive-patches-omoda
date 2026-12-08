@@ -34,7 +34,6 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Locale;
 
-import app.morphe.extension.mapsautomotive.patches.BydBatteryPatch;
 import app.morphe.extension.mapsautomotive.patches.UiDensityPatch;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
@@ -193,27 +192,14 @@ public class GmsCoreSupportPatch {
                 Logger.printInfo(() -> "GmsCore is not whitelisted from battery optimizations");
 
                 if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
-                    boolean byd = BydBatteryPatch.isByd();
-                    String message = (byd
-                            ? text(context,
-                            "MicroG-RE ยังไม่อยู่ใน whitelist แบต ตำแหน่งอาจหยุดอัปเดตและ Send to car อาจไม่ทำงาน"
-                                    + " บน BYD DiLink ตั้งจากหน้าจอไม่ได้ ให้สั่งครั้งเดียวผ่าน ADB (ขั้นตอนติดตั้งข้อ 1):",
-                            "MicroG-RE is not on the battery whitelist, so location can stop updating and Send to car may"
-                                    + " not work. BYD DiLink has no screen for this. Run once over ADB (Install step 1):")
-                            : text(context,
+                    String message = text(context,
                             "MicroG-RE ยังไม่อยู่ใน whitelist แบต ตำแหน่งอาจหยุดอัปเดตและ Send to car อาจไม่ทำงาน"
                                     + " กด เปิดหน้าตั้งค่า แล้วอนุญาต หรือสั่งครั้งเดียวผ่าน ADB (ขั้นตอนติดตั้งข้อ 1):",
                             "MicroG-RE is not on the battery whitelist, so location can stop updating and Send to car may"
-                                    + " not work. Tap Open settings and allow it, or run once over ADB (Install step 1):"))
+                                    + " not work. Tap Open settings and allow it, or run once over ADB (Install step 1):")
                             + "\n" + WHITELIST_COMMAND;
-                    // On a BYD the system's dialog opens but does not whitelist MicroG-RE (DiLink 3): only the ADB
-                    // command does, so the button only closes. Other cars get the system's dialog and the command.
-                    if (byd) {
-                        showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK"), (dialog, id) -> { });
-                    } else {
-                        showBatteryOptimizationDialog(context, message, text(context, "เปิดหน้าตั้งค่า", "Open settings"),
-                                (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context));
-                    }
+                    showBatteryOptimizationDialog(context, message, text(context, "เปิดหน้าตั้งค่า", "Open settings"),
+                            (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context));
                     return;
                 }
             }
@@ -226,19 +212,12 @@ public class GmsCoreSupportPatch {
                     Logger.printInfo(() -> "GmsCore is not running in the background");
 
                     if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
+                        // A head unit seldom has a browser for a guide page, so the button only closes.
                         String message = text(context,
-                                "MicroG-RE ไม่ได้ทำงานเบื้องหลัง แอปนี้จึงใช้บัญชี Google และตำแหน่งไม่ได้"
-                                        + " เปิด MicroG-RE หนึ่งครั้ง และปิด MicroG-RE ใน BYD Disable Autostart",
+                                "MicroG-RE ไม่ได้ทำงานเบื้องหลัง แอปนี้จึงใช้บัญชี Google และตำแหน่งไม่ได้ เปิด MicroG-RE หนึ่งครั้ง",
                                 "MicroG-RE is not running in the background, so this app cannot use the Google account or"
-                                        + " location. Open MicroG-RE once, and turn MicroG-RE off in BYD Disable Autostart.");
-                        // A head unit seldom has a browser for the guide's page: on a BYD the button only closes.
-                        if (BydBatteryPatch.isByd()) {
-                            showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK"), (dialog, id) -> { });
-                        } else {
-                            checkIfDontKillMyAppSupportsManufacturer();
-                            showBatteryOptimizationDialog(context, message, text(context, "เปิดคู่มือ", "Open the guide"),
-                                    (dialog, id) -> openDontKillMyApp(context));
-                        }
+                                        + " location. Open MicroG-RE once.");
+                        showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK"), (dialog, id) -> { });
                     }
                 }
             } finally {

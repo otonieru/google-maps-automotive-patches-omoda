@@ -26,7 +26,7 @@ import app.morphe.extension.shared.Utils;
  * network); the name phone Maps should list for this car (and what Maps last tried to send while that is
  * another name; whether an upload got through is not known), the last trip received (or one waiting in a
  * notification) and, from 0.1.7, the last push from Google with how late it came (SendToCarPush); what the user has
- * to check (BYD's Disable Autostart, the phone's account and car entry), which no app can read; then the
+ * to check (the phone's account and car entry), which no app can read; then the
  * checks that passed, in one line. "Restart" restarts the app after a confirmation:
  * Maps registers for push and sends the vehicle info about 20 s after a start. Nothing here changes a
  * setting; nothing is sent anywhere. The checks run off the main thread; the Settings row shows the last
@@ -352,14 +352,12 @@ final class SendToCarStatus {
         return lines;
     }
 
-    // What no app can read: BYD's Disable Autostart, and the phone's account and car entry.
+    // What no app can read: the phone's account and car entry.
     private static String ownChecks(boolean thai) {
         return thai
                 ? "ถ้าทริปมาไม่ถึง เช็คเอง:"
-                + "\n• BYD Disable Autostart: ปิดทั้ง Maps และ MicroG-RE (BYD เปิดกลับทุกครั้งที่ลงหรืออัปเดตแอป)"
                 + "\n• มือถือ: บัญชี Google เดียวกัน และเลือกรถชื่อด้านบนในหน้าเส้นทาง"
                 : "If trips do not arrive, check yourself:"
-                + "\n• BYD Disable Autostart: Maps and MicroG-RE OFF (BYD turns them back on after each install or update)"
                 + "\n• Phone: the same Google account, and in Directions pick the car name above";
     }
 

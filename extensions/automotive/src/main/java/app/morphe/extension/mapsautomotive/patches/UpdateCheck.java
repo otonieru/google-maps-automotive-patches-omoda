@@ -81,7 +81,7 @@ public final class UpdateCheck {
     /** The report screen shows the dialog when it is opened with this action (the notification). */
     static final String ACTION_SHOW = "app.morphe.extension.mapsautomotive.SHOW_UPDATE";
     /** The README's title on the project page, where the install steps start. */
-    static final String PAGE_ANCHOR = "#google-maps-automotive-for-microg-re-on-byd-cars";
+    static final String PAGE_ANCHOR = "#google-maps-automotive-for-microg-re-on-the-chery-omoda";
     /** A redirect is followed (once) only while it stays on GitHub's API. */
     static final String API_PREFIX = "https://api.github.com/";
     private static final String DIR = "morphe_update", STATE = "state.json", LOCK = "lock";

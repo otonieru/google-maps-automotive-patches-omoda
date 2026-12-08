@@ -11,14 +11,14 @@ body:
     id: car
     attributes:
       label: Car model
-      placeholder: BYD Dolphin
+      placeholder: Omoda 5 (RHD)
     validations:
       required: true
   - type: input
-    id: dilink
+    id: headunit
     attributes:
-      label: DiLink version
-      placeholder: DiLink 3.0, Android 10
+      label: Head unit firmware
+      placeholder: T19C.020300.21, Android 10
     validations:
       required: true
   - type: input

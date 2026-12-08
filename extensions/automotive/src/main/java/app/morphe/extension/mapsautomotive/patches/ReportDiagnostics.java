@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  * deviceidle whitelist that the README's ADB step sets), whether Maps holds a push token, the network
  * when the report is built, and when the head unit booted and how long it slept since. The main
  * process logs the network and the boot at each start. What MicroG-RE shows under Cloud messaging,
- * BYD's Disable Autostart and the phone's side cannot be read by an app.
+ * The phone's side cannot be read by an app.
  * <p>
  * The push token store is Firebase's, the one Maps' own Firebase Messaging reads and writes: shared
  * preferences "com.google.android.gms.appid", a key with "|T|" per token, the value a JSON object with
