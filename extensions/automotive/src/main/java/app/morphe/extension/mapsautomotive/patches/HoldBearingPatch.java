@@ -23,8 +23,8 @@ import android.os.SystemClock;
  * Driving is unaffected: above the threshold the real GPS bearing is used as before. The incoming
  * {@link Location} is mutated in place; only real GPS fixes (those with accuracy) are touched.
  * <p>
- * With the car's own speed ({@link CarSpeed}, no GPS lag): the car counts as stopped the moment its wheel speed is
- * under {@link #CAR_STOPPED_MPS}, even while the lagging GPS still reports movement, and such a fix also gets speed 0.
+ * With the car's own speed ({@link CarSpeed}, which reacts faster than GPS speed): the car counts as stopped the moment its wheel speed is
+ * under {@link #CAR_STOPPED_MPS}, even while the GPS still reports movement, and such a fix also gets speed 0.
  * A new heading is latched only while both the car and the GPS say moving. Without a car reading, GPS speed only.
  */
 @SuppressWarnings("unused")

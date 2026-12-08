@@ -20,9 +20,9 @@ import app.morphe.extension.shared.Utils;
 /**
  * The car's own speed for Hold heading when stopped (fork patch, Chery Omoda).
  * <p>
- * The Omoda's GPS comes from the phone and lags a second or two, so the GPS speed still says "moving" for a moment
- * after the car stopped, and the noisy course of those last fixes turned the map. The car service's wheel speed
- * (PERF_VEHICLE_SPEED, m/s, the same value MyLauncher's sensing radar uses) has no lag.
+ * GPS speed is worked out from position fixes, so it trails the car by about a second and is noisy near 0: as the car
+ * stops, the GPS still says "moving" for a moment, and the course of those last fixes turned the map. The car
+ * service's wheel speed (PERF_VEHICLE_SPEED, m/s, the same value MyLauncher's sensing radar uses) reacts at once.
  * <p>
  * A background thread reads it twice a second while Maps gets location fixes, and sleeps when they stop.
  * {@link #mps} gives the last reading while it is fresh, else null: Hold heading then uses the GPS speed as before.

@@ -19,7 +19,7 @@ Works best with **MyLauncher**: its *Day & night* setting switches the head unit
 
 ### Omoda fixes
 
-- **Hold heading when stopped**: The head unit has no compass and its GPS gives no course, so the map used to spin at a standstill. Below about 5 km/h the map keeps the last heading. It uses the car's own speed, which has none of the phone GPS's delay, so the map stops turning the moment the car stops. Maps asks once for permission to read the car's speed; without it, GPS speed is used as before.
+- **Hold heading when stopped**: The head unit has no compass and its GPS gives no course, so the map used to spin at a standstill. Below about 5 km/h the map keeps the last heading. It uses the car's own wheel speed, which reacts faster than GPS speed, so the map stops turning the moment the car stops. Maps asks once for permission to read the car's speed; without it, GPS speed is used as before.
 - **MicroG-RE keep-alive**: Starts MicroG-RE with Maps and re-binds it within a minute if the head unit kills it, so location and sign-in survive.
 
 ### More
