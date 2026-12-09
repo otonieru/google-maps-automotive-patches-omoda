@@ -1,7 +1,7 @@
 {
-  "version": "1.1.0",
-  "download_url": "https://github.com/otonieru/google-maps-automotive-patches-omoda/releases/download/v1.1.0/patches-1.1.0.mpp",
-  "created_at": "2026-12-09T00:01:41",
+  "version": "1.1.1",
+  "download_url": "https://github.com/otonieru/google-maps-automotive-patches-omoda/releases/download/v1.1.1/patches-1.1.1.mpp",
+  "created_at": "2026-12-09T00:40:53",
   "description": "Runs the Android Automotive build of Google Maps on the Chery Omoda head unit (Android 10) with MicroG-RE 7.3.0: sign-in, map, search, navigation and voice, UI density, language (including Bahasa Indonesia), driver side and color scheme settings, 3D buildings in the map layers, the main map's colors and layers on the cluster map where Maps shows one, Send to car from phone Maps with a car name you choose, an in-app problem report that is sent only after you review it, a daily check for a newer release, and a safe mode with feature switches. The app is named \"Maps\" unless you set another name in the App name option. Send to car and 3D buildings are separate patches. Requires Morphe Desktop 2.1.0 or newer.",
   "signature_download_url": ""
 }
