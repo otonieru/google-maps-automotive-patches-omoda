@@ -59,7 +59,9 @@ val buildings3dPatch = bytecodePatch(
 
     execute {
         useBuildings3d()
-        useSaved3dLayerOnCluster()
+        // The cluster map's 3D override has no anchor in the 26.03 (API 29) build: skipped there with a log,
+        // like the core patch's cluster satellite step. The main map's 3D buildings still apply.
+        optionalOnApi29("cluster 3D layer") { useSaved3dLayerOnCluster() }
         IncludedFeatures.features += "buildings_3d"
     }
 }
