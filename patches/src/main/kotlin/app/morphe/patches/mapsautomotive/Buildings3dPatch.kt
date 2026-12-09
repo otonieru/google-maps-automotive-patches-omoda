@@ -38,9 +38,11 @@ private val LAYER_NAMES = setOf("TRAFFIC", "SATELLITE", "TERRAIN", "THREE_DIMENS
 private const val LAYER_3D = "THREE_DIMENSIONAL"
 // The cluster screen reads the flag once in onStart; a second anchor for the same field.
 private const val CLUSTER_ACTIVITY = "Lcom/google/android/apps/gmm/car/embedded/auxiliarymap/EmbeddedClusterActivity;"
-// The reads of the flag in 120003.E: map setup (2), renderer (2), layer rules, render config, the
-// layer row, the cluster screen and one more map class.
-private const val FLAG_READS = 9
+// The reads of the flag: 9 in 26.10.120003.E (map setup (2), renderer (2), layer rules, render config,
+// the layer row, the cluster screen and one more map class); 10 in 26.03.020003.E (API 29, the Omoda's
+// build), which has one more map class reading it. Every read gets the same pass-through, so the count
+// is only a guard against a build that uses the flag in a new way.
+private val FLAG_READS = setOf(9, 10)
 // The layer row's title, so the user can turn the buildings off again in Maps.
 private const val LAYER_ROW_TITLE = "CAR_DRAWER_3D_BUILDINGS"
 private val buildingsLogger = Logger.getLogger("app.morphe.patches.mapsautomotive.Buildings3dPatch")
@@ -179,8 +181,8 @@ private fun BytecodePatchContext.passFlagReads(flag: FieldReference) {
             }
         }
     }
-    if (reads.size != FLAG_READS) {
-        throw PatchException("Expected $FLAG_READS reads of the 3D buildings flag ${flag.key()}, found ${reads.size}: ${reads.map { it.first }}")
+    if (reads.size !in FLAG_READS) {
+        throw PatchException("Expected ${FLAG_READS.joinToString(" or ")} reads of the 3D buildings flag ${flag.key()}, found ${reads.size}: ${reads.map { it.first }}")
     }
     // Last read first, so the indices of the earlier reads in the same method stay valid.
     reads.groupBy({ it.first }, { it.second }).forEach { (site, indices) ->
