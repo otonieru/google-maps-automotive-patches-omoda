@@ -52,10 +52,10 @@ public final class SafeMode {
     static final String UI_DENSITY = "ui_density", LANGUAGE = "language", DRIVER_SIDE = "driver_side", COLOR_SCHEME = "color_scheme",
             BUILDINGS_3D = "buildings_3d", CLUSTER_SATELLITE = "cluster_satellite",
             SEND_TO_CAR = "send_to_car", TTS_WARMUP = "tts_warmup", WINDOW_REFRESH = "window_refresh",
-            SETTINGS_ROWS = "settings_rows";
+            SETTINGS_ROWS = "settings_rows", CARD_ROOM = "card_room";
     /** Every switchable feature, in the report screen's order. */
     static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D,
-            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS};
+            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM};
     /** In the core patch; the others are in the APK only when their own patch was included. */
     private static final List<String> CORE = Arrays.asList(UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE,
             TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS);
@@ -187,6 +187,7 @@ public final class SafeMode {
         names.add("Google Maps Automotive for MicroG-RE");
         if (included(BUILDINGS_3D)) names.add("3D buildings");
         if (included(SEND_TO_CAR)) names.add("Send to car");
+        if (included(CARD_ROOM)) names.add("Room for MyLauncher's music card");
         return names;
     }
 

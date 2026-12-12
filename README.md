@@ -20,6 +20,7 @@ Works best with **MyLauncher**: its *Day & night* setting switches the head unit
 ### Omoda fixes
 
 - **Hold heading when stopped**: The head unit has no compass and its GPS gives no course, so the map used to spin at a standstill. Below about 5 km/h the map keeps the last heading. It uses the car's own wheel speed, which reacts faster than GPS speed, so the map stops turning the moment the car stops. Maps asks once for permission to read the car's speed; without it, GPS speed is used as before.
+- **Room for MyLauncher's music card**: With MyLauncher 3.36's *Music player and Dock over Maps*, Maps fills the screen and MyLauncher floats its dock and a music card over the map. This patch keeps Maps' buttons and cards clear of them while the map runs underneath. Without MyLauncher, or with that setting off, nothing changes.
 - **MicroG-RE keep-alive**: Starts MicroG-RE with Maps and re-binds it within a minute if the head unit kills it, so location and sign-in survive.
 
 ### More
@@ -83,6 +84,7 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | 3D buildings | Adds Maps' own 3D buildings to the map layers. Google hides them in this app. The cluster map shows them only when you turn them on. |  |
 | Hold heading when stopped | Keeps the map heading steady when the car is stationary by re-using the last GPS course, for head units with no compass. Only affects speeds below ~5 km/h; normal driving is unchanged. Uses the car's own speed when Maps may read it (asked once). |  |
 | MicroG-RE keep-alive | Starts MicroG-RE when Maps starts and keeps it bound while Maps runs, re-binding within a minute if the head unit kills it. |  |
+| Room for MyLauncher's music card | Keeps Maps' buttons and cards clear of MyLauncher's floating dock and music card when "Music player and Dock over Maps" is on. Without MyLauncher, or with that setting off, nothing changes. |  |
 | Send to car | Lets phone Maps send a trip to the head unit through MicroG-RE. Adds a Send to car row in Settings: a status check and the car's name in phone Maps (default "Vehicle 1"). |  |
 | Send to car in the background | Opens a trip sent from the phone right away even when Maps is in the background, if Maps may "Display over other apps". Needs Send to car. |  |
 <!-- PATCHES_END -->
