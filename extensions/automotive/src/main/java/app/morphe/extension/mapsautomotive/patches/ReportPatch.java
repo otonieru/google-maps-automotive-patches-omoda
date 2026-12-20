@@ -672,6 +672,7 @@ public final class ReportPatch {
             case SafeMode.TTS_WARMUP: return indo ? "Siapkan suara navigasi lebih awal (TTS)" : "Voice guidance warm-up (TTS)";
             case SafeMode.WINDOW_REFRESH: return indo ? "Sesuaikan tata letak saat layar dibagi" : "Split-screen layout refresh";
             case SafeMode.CARD_ROOM: return indo ? "Ruang untuk kartu musik MyLauncher" : "Room for MyLauncher's music card";
+            case SafeMode.LOW_MEMORY: return indo ? "Mode memori rendah (eksperimental)" : "Low memory mode (experimental)";
             default: return indo ? "Baris tambahan di Setelan" : "Extra rows in Settings";
         }
     }
@@ -688,6 +689,7 @@ public final class ReportPatch {
             case SafeMode.TTS_WARMUP: return indo ? "suara navigasi pertama mungkin suara cadangan" : "the first prompt may use the canned voice";
             case SafeMode.WINDOW_REFRESH: return indo ? "kartu bisa terlalu besar setelah layar dibagi" : "cards may stay too large after a split-screen change";
             case SafeMode.CARD_ROOM: return indo ? "tombol Maps bisa tertutup dok dan kartu musik" : "Maps' buttons may sit under the dock and music card";
+            case SafeMode.LOW_MEMORY: return indo ? "Maps memakai cache seukuran biasa" : "Maps keeps its normal-size caches";
             default: return indo ? "Setelan Maps tanpa baris tambahan" : "Maps' Settings without the extra rows";
         }
     }
