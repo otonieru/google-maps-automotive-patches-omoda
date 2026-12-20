@@ -21,6 +21,7 @@ Works best with **MyLauncher**: its *Day & night* setting switches the head unit
 
 - **Hold heading when stopped**: The head unit has no compass and its GPS gives no course, so the map used to spin at a standstill. Below about 5 km/h the map keeps the last heading. It uses the car's own wheel speed, which reacts faster than GPS speed, so the map stops turning the moment the car stops. Maps asks once for permission to read the car's speed; without it, GPS speed is used as before.
 - **Room for MyLauncher's music card**: With MyLauncher 3.36's *Music player and Dock over Maps*, Maps fills the screen and MyLauncher floats its dock and a music card over the map. This patch keeps Maps' buttons and cards clear of them while the map runs underneath. Without MyLauncher, or with that setting off, nothing changes.
+- **Low memory mode** (experimental, off by default): The head unit has 3 GB, and with Maps, music and the voice engine open it runs out of memory and starts to stutter. This patch tells Maps it runs on a low-memory device, so Maps keeps smaller caches. Switch it off in Report Maps if Maps misbehaves; safe mode also switches it off after crashes.
 - **MicroG-RE keep-alive**: Starts MicroG-RE with Maps and re-binds it within a minute if the head unit kills it, so location and sign-in survive.
 
 ### More
@@ -83,6 +84,7 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | Google Maps Automotive for MicroG-RE | Runs Google Maps for Android Automotive on Android 10 with MicroG-RE 7.3.0, named "Maps" unless the App name option says otherwise. Adds UI density, language, driver side and color scheme settings, a problem report, an update check and a safe mode. The cluster map uses the main map's colors and satellite layer. | • App name |
 | 3D buildings | Adds Maps' own 3D buildings to the map layers. Google hides them in this app. The cluster map shows them only when you turn them on. |  |
 | Hold heading when stopped | Keeps the map heading steady when the car is stationary by re-using the last GPS course, for head units with no compass. Only affects speeds below ~5 km/h; normal driving is unchanged. Uses the car's own speed when Maps may read it (asked once). |  |
+| Low memory mode | Experimental. Tells Maps the head unit is a low-memory device, so Maps keeps smaller caches and leaves more memory for music and the system. Can be switched off in Report Maps. |  |
 | MicroG-RE keep-alive | Starts MicroG-RE when Maps starts and keeps it bound while Maps runs, re-binding within a minute if the head unit kills it. |  |
 | Room for MyLauncher's music card | Keeps Maps' buttons and cards clear of MyLauncher's floating dock and music card when "Music player and Dock over Maps" is on. Without MyLauncher, or with that setting off, nothing changes. |  |
 | Send to car | Lets phone Maps send a trip to the head unit through MicroG-RE. Adds a Send to car row in Settings: a status check and the car's name in phone Maps (default "Vehicle 1"). |  |
