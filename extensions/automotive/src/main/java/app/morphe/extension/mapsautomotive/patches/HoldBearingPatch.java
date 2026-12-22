@@ -73,6 +73,7 @@ public final class HoldBearingPatch {
             if (location == null || !location.hasAccuracy()) return location;   // real GPS fixes only
             long now = SystemClock.elapsedRealtime();
             float speed = gpsSpeed(location, now);
+            CarSpeed.gps(speed);                    // lets the car speed learn Chery's unit and drop dead signals
 
             Float car = CarSpeed.mps();
             boolean carStopped = car != null && car < CAR_STOPPED_MPS;

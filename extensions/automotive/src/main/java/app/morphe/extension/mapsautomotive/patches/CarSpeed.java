@@ -22,7 +22,14 @@ import app.morphe.extension.shared.Utils;
  * <p>
  * GPS speed is worked out from position fixes, so it trails the car by about a second and is noisy near 0: as the car
  * stops, the GPS still says "moving" for a moment, and the course of those last fixes turned the map. The car
- * service's wheel speed (PERF_VEHICLE_SPEED, m/s, the same value MyLauncher's sensing radar uses) reacts at once.
+ * service's wheel speed reacts at once.
+ * <p>
+ * Which speed: on the Omoda the standard PERF_VEHICLE_SPEED always reads 0 (a sample value; MyLauncher 4.56 found
+ * the same), so the reader tries, in order, Chery's own VEHICLE_SPEED (0x21602003), Chery's VEHICLE_SPEED_VSOSIG
+ * (0x21602023), then the standard one, and uses the first that gives a real value. A signal that can't be read
+ * (missing, or needs a permission Maps can't have) is skipped; one that stays at 0 while the GPS says 15+ km/h
+ * is dropped for this process. Chery's unit (km/h or m/s) is learned once from the GPS above 20 km/h and kept;
+ * until then km/h is assumed.
  * <p>
  * A background thread reads it twice a second while Maps gets location fixes, and sleeps when they stop.
  * {@link #mps} gives the last reading while it is fresh, else null: Hold heading then uses the GPS speed as before.
@@ -34,7 +41,18 @@ import app.morphe.extension.shared.Utils;
 final class CarSpeed {
     private static final String TAG = "MorpheHoldBearing";
     static final String PERMISSION = "android.car.permission.CAR_SPEED";
-    private static final int PERF_VEHICLE_SPEED = 0x11600207;
+    private static final int PERF_VEHICLE_SPEED = 0x11600207;          // m/s, the standard signal
+    private static final int CHERY_SPEED = 0x21602003, CHERY_SPEED_VSO = 0x21602023;
+    private static final int[] IDS = {CHERY_SPEED, CHERY_SPEED_VSO, PERF_VEHICLE_SPEED};
+    private static final String[] NAMES = {"Chery speed", "Chery speed (VSO)", "standard speed"};
+    private static final String KEY_FACTOR = "chery_factor";             // 0 = not learned, 1 = km/h, 3.6 = m/s
+    /** Per signal: usable, last raw value, zero-while-moving count. */
+    private static final boolean[] dead = new boolean[IDS.length];
+    private static final float[] raw = new float[IDS.length];
+    private static final boolean[] haveRaw = new boolean[IDS.length];
+    private static final int[] zeroWhileMoving = new int[IDS.length];
+    private static volatile int using = -1;
+    private static float cheryFactor = -1f;
     private static final long POLL_MS = 500, FRESH_MS = 2000, IDLE_AFTER_MS = 10_000;
     private static final long RETRY_MS = 30_000, MAX_FAILURES = 5;
     private static final String PREFERENCES = "morphe_car_speed", KEY_ASKED = "asked";
@@ -64,6 +82,41 @@ final class CarSpeed {
         return at != 0 && SystemClock.elapsedRealtime() - at <= FRESH_MS ? speed : null;
     }
 
+    /**
+     * Hold heading's GPS speed (m/s, or negative when unknown), for learning Chery's unit and dropping signals that
+     * stay at 0 while the car clearly moves. Any thread.
+     */
+    static void gps(float mps) {
+        if (mps < 0 || givenUp) return;
+        Context context = Utils.isContextSet() ? Utils.getContext() : null;
+        synchronized (raw) {
+            for (int i = 0; i < IDS.length; i++) {
+                if (dead[i] || !haveRaw[i]) continue;
+                if (mps * 3.6f > 15f && raw[i] < 0.5f) {
+                    if (++zeroWhileMoving[i] >= 5) {
+                        dead[i] = true;
+                        ReportLog.i(TAG, NAMES[i] + " stays at 0 while moving: not used");
+                    }
+                } else if (raw[i] >= 0.5f) zeroWhileMoving[i] = 0;
+                // learn Chery's unit once
+                if (i < 2 && context != null && factor(context) == 0f && mps * 3.6f > 20f && raw[i] > 0.5f) {
+                    float r = raw[i] / (mps * 3.6f);
+                    float f = r > 0.8f && r < 1.25f ? 1f : (r > 0.22f && r < 0.35f ? 3.6f : 0f);
+                    if (f > 0f) {
+                        cheryFactor = f;
+                        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putFloat(KEY_FACTOR, f).apply();
+                        ReportLog.i(TAG, "Chery speed is in " + (f == 1f ? "km/h" : "m/s"));
+                    }
+                }
+            }
+        }
+    }
+
+    private static float factor(Context context) {
+        if (cheryFactor < 0f) cheryFactor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getFloat(KEY_FACTOR, 0f);
+        return cheryFactor;
+    }
+
     /** Hold heading saw the car speed say stopped while the GPS clearly said moving for too long. */
     static void distrust(String why) {
         if (givenUp) return;
@@ -73,7 +126,8 @@ final class CarSpeed {
     }
 
     static String state() {
-        return state;
+        int u = using;
+        return u >= 0 ? state + ", " + NAMES[u] : state;
     }
 
     private static synchronized void wake() {
@@ -108,13 +162,16 @@ final class CarSpeed {
                     askOnce(context);
                     next = RETRY_MS;
                 } else {
-                    float value = (Float) getFloat.invoke(manager, PERF_VEHICLE_SPEED, 0);
-                    value = Math.abs(value);
-                    if (value <= 100f) {
-                        speed = value;
+                    Float mps = readBest(context);
+                    if (mps != null) {
+                        speed = mps;
                         speedAt = SystemClock.elapsedRealtime();
                         failures = 0;
                         setState("reading");
+                    } else if (allDead()) {
+                        givenUp = true;
+                        setState("no_usable_signal");
+                        ReportLog.i(TAG, "No car speed signal works: GPS speed only");
                     }
                 }
             }
@@ -132,6 +189,43 @@ final class CarSpeed {
         }
         Handler current = worker;
         if (current != null) current.postDelayed(CarSpeed::poll, next);
+    }
+
+    // Worker thread. Reads every live signal; returns the first real one in m/s (a 0 counts only when none moves).
+    private static Float readBest(Context context) throws Throwable {
+        Float zero = null;
+        int zeroAt = -1;
+        for (int i = 0; i < IDS.length; i++) {
+            if (dead[i]) continue;
+            float v;
+            try {
+                v = Math.abs((Float) getFloat.invoke(manager, IDS[i], 0));
+            } catch (InvocationTargetException error) {
+                Throwable cause = error.getCause() != null ? error.getCause() : error;
+                if (cause instanceof SecurityException && IDS[i] == PERF_VEHICLE_SPEED) throw cause;   // CAR_SPEED missing: ask
+                synchronized (raw) { dead[i] = true; }
+                ReportLog.i(TAG, NAMES[i] + " can't be read (" + cause.getClass().getSimpleName() + "): skipped");
+                continue;
+            }
+            if (Float.isNaN(v) || v > 400f) continue;
+            synchronized (raw) { raw[i] = v; haveRaw[i] = true; }
+            float mps = i < 2 ? v / (factor(context) == 3.6f ? 1f : 3.6f) : v;     // Chery: km/h unless learned as m/s
+            if (mps > 100f / 3.6f * 3f) continue;                                // > 300 km/h: nonsense
+            if (v >= 0.5f) {
+                if (using != i) { using = i; ReportLog.i(TAG, "Car speed from " + NAMES[i]); }
+                return mps;
+            }
+            if (zero == null) { zero = mps; zeroAt = i; }
+        }
+        if (zero != null && using != zeroAt) using = zeroAt;
+        return zero;
+    }
+
+    private static boolean allDead() {
+        synchronized (raw) {
+            for (boolean d : dead) if (!d) return false;
+            return true;
+        }
     }
 
     private static synchronized void stop() {
