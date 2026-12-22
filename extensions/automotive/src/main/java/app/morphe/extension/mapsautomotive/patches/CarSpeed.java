@@ -24,7 +24,10 @@ import app.morphe.extension.shared.Utils;
  * stops, the GPS still says "moving" for a moment, and the course of those last fixes turned the map. The car
  * service's wheel speed reacts at once.
  * <p>
- * Which speed: on the Omoda the standard PERF_VEHICLE_SPEED always reads 0 (a sample value; MyLauncher 4.56 found
+ * Which speed: first MyLauncher's (4.61+, provider content://com.mylauncher.uidensity, method "speed"): the
+ * launcher is a system app, reads Chery's speed whatever permission it needs and already knows its unit; it
+ * answers only with a speed that comes from the car (not GPS). Without it, Maps reads the car itself:
+ * on the Omoda the standard PERF_VEHICLE_SPEED always reads 0 (a sample value; MyLauncher 4.56 found
  * the same), so the reader tries, in order, Chery's own VEHICLE_SPEED (0x21602003), Chery's VEHICLE_SPEED_VSOSIG
  * (0x21602023), then the standard one, and uses the first that gives a real value. A signal that can't be read
  * (missing, or needs a permission Maps can't have) is skipped; one that stays at 0 while the GPS says 15+ km/h
@@ -51,7 +54,13 @@ final class CarSpeed {
     private static final float[] raw = new float[IDS.length];
     private static final boolean[] haveRaw = new boolean[IDS.length];
     private static final int[] zeroWhileMoving = new int[IDS.length];
-    private static volatile int using = -1;
+    private static volatile int using = -1;                            // index in IDS, or LAUNCHER
+    private static final int LAUNCHER = 99;
+    private static final android.net.Uri LAUNCHER_PROVIDER = android.net.Uri.parse("content://com.mylauncher.uidensity");
+    private static boolean launcherOff;                                  // no launcher / too old: stop asking for 60 s
+    private static long launcherRetryAt;
+    /** The direct read is off for this process (no car service, failures, or no signal works); the launcher may still answer. */
+    private static volatile boolean directOff;
     private static float cheryFactor = -1f;
     private static final long POLL_MS = 500, FRESH_MS = 2000, IDLE_AFTER_MS = 10_000;
     private static final long RETRY_MS = 30_000, MAX_FAILURES = 5;
@@ -127,7 +136,7 @@ final class CarSpeed {
 
     static String state() {
         int u = using;
-        return u >= 0 ? state + ", " + NAMES[u] : state;
+        return u == LAUNCHER ? state + ", from MyLauncher" : u >= 0 ? state + ", " + NAMES[u] : state;
     }
 
     private static synchronized void wake() {
@@ -153,7 +162,16 @@ final class CarSpeed {
                 stop();
                 return;
             }
-            if (manager == null && !connect()) {
+            Float fromLauncher = launcherSpeed();
+            if (fromLauncher != null) {
+                speed = fromLauncher;
+                speedAt = SystemClock.elapsedRealtime();
+                failures = 0;
+                if (using != LAUNCHER) { using = LAUNCHER; ReportLog.i(TAG, "Car speed from MyLauncher"); }
+                setState("reading");
+            } else if (directOff) {
+                next = RETRY_MS / 6;                                       // only the launcher may still answer
+            } else if (manager == null && !connect()) {
                 next = RETRY_MS;
             } else if (manager != null) {
                 Context context = Utils.getContext();
@@ -169,7 +187,7 @@ final class CarSpeed {
                         failures = 0;
                         setState("reading");
                     } else if (allDead()) {
-                        givenUp = true;
+                        directOff = true;
                         setState("no_usable_signal");
                         ReportLog.i(TAG, "No car speed signal works: GPS speed only");
                     }
@@ -181,7 +199,7 @@ final class CarSpeed {
                 setState("no_permission");
                 askOnce(Utils.getContext());
             } else if (++failures >= MAX_FAILURES) {
-                givenUp = true;
+                directOff = true;
                 setState("failed");
                 ReportLog.w(TAG, "Car speed unreadable, GPS speed only", cause);
             }
@@ -221,6 +239,28 @@ final class CarSpeed {
         return zero;
     }
 
+    // Worker thread. MyLauncher's car speed in m/s, or null (no launcher, too old, not allowed, or its speed isn't from the car).
+    private static Float launcherSpeed() {
+        if (launcherOff && SystemClock.elapsedRealtime() < launcherRetryAt) return null;
+        try {
+            Bundle out = Utils.getContext().getContentResolver().call(LAUNCHER_PROVIDER, "speed", null, null);
+            if (out == null || !out.containsKey("source")) { launcherOff(); return null; }   // no launcher, or before 4.61
+            launcherOff = false;
+            if (!"car".equals(out.getString("source")) || !out.containsKey("mps")) return null;
+            float v = Math.abs(out.getFloat("mps"));
+            return v <= 100f ? v : null;
+        } catch (Throwable error) {
+            launcherOff();
+            return null;
+        }
+    }
+
+    private static void launcherOff() {
+        if (!launcherOff) ReportLog.i(TAG, "MyLauncher doesn't give the car speed (not installed or before 4.61)");
+        launcherOff = true;
+        launcherRetryAt = SystemClock.elapsedRealtime() + 60_000;
+    }
+
     private static boolean allDead() {
         synchronized (raw) {
             for (boolean d : dead) if (!d) return false;
@@ -246,12 +286,12 @@ final class CarSpeed {
             setState("connected");
             return true;
         } catch (ClassNotFoundException | NoSuchMethodException error) {
-            givenUp = true;
+            directOff = true;
             setState("no_car_service");
             ReportLog.i(TAG, "No car service API: GPS speed only");
         } catch (Throwable error) {
             if (++failures >= MAX_FAILURES) {
-                givenUp = true;
+                directOff = true;
                 setState("no_car_service");
                 ReportLog.w(TAG, "Car service unreachable: GPS speed only", error);
             }
