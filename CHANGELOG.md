@@ -1,0 +1,126 @@
+# Changelog
+
+Changes in each release of these patches, newest first. Morphe Manager shows this file as the changelog.
+
+<!-- Add new changes under "Unreleased": the build turns it into the new version's heading. -->
+
+# Unreleased
+
+# [1.1.7](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.6...v1.1.7) (2026-12-23)
+
+### Features
+
+* **Hold heading when stopped:** steady heading from 5 to 25 km/h. The arrow follows the direction actually driven over the last ~12 m, smoothed, instead of the GPS course, so a GPS position wobbling 1-2 m sideways no longer swings the map. A real turn shows within a few seconds.
+
+### Bug Fixes
+
+* **Hold heading when stopped:** the heading is held again whenever the car is under ~5 km/h, as before 1.1.6 (1.1.6 only held it under ~1 km/h, so crawling in traffic got the noisy GPS course).
+* **Hold heading when stopped:** while crawling, the held heading still follows the road you drive, so a slow bend turns the arrow.
+
+# [1.1.6](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.5...v1.1.6) (2026-12-22)
+
+### Features
+
+* **Hold heading when stopped:** takes the car's speed from MyLauncher 4.61 or newer first. Without it, Maps reads Chery's own speed signal itself (the standard signal always reads 0 on the Omoda), learns its unit from the GPS once and skips signals that can't be read or stay at 0 while moving. GPS speed is used as before when none works.
+
+# [1.1.5](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.4...v1.1.5) (2026-12-20)
+
+### Features
+
+* **Low memory mode:** new patch, experimental and off by default. Tells Maps the head unit is a low-memory device, so Maps keeps smaller caches and leaves more memory for music and the system. Can be switched off in Report Maps.
+
+# [1.1.4](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.3...v1.1.4) (2026-12-12)
+
+### Features
+
+* **Room for MyLauncher's music card:** new patch. With MyLauncher's "Music player and Dock over Maps", Maps keeps its buttons and cards clear of the floating dock and music card. Without MyLauncher, or with that setting off, nothing changes.
+
+# [1.1.3](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.2...v1.1.3) (2026-12-09)
+
+### Bug Fixes
+
+* **Hold heading when stopped:** a location fix is never changed while moving. When the GPS gives no course, the direction of travel is worked out from the positions driven.
+
+# [1.1.2](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.1...v1.1.2) (2026-12-09)
+
+### Bug Fixes
+
+* **Hold heading when stopped:** the car's speed can no longer freeze the heading while the car is moving.
+
+# [1.1.1](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.0...v1.1.1) (2026-12-09)
+
+### Bug Fixes
+
+* **3D buildings:** skips the cluster 3D step on Maps 26.03 (Android 10 build), which it doesn't have.
+
+# [1.1.0](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.0.0...v1.1.0) (2026-12-09)
+
+### Bug Fixes
+
+* **3D buildings:** works with Maps 26.03 (Android 10 build).
+
+# [1.0.0](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.9...v1.0.0) (2026-12-08)
+
+### Features
+
+* **Hold heading when stopped:** uses the car's own speed to know when the car stands still.
+* Patch screens are in Bahasa Indonesia instead of Thai.
+
+### Improvements
+
+* Cleaned up for the Chery Omoda: BYD-only patches and the Android 9 build removed.
+
+# [0.9.9](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.8...v0.9.9) (2026-12-07)
+
+### Features
+
+* Support for Maps 26.03.
+* Bahasa Indonesia support.
+
+# [0.9.8](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.7...v0.9.8) (2026-12-07)
+
+### Features
+
+* Bahasa Indonesia as a Maps language.
+
+# [0.9.7](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.6...v0.9.7) (2026-12-04)
+
+### Features
+
+* **Send to car:** choose the car name your phone shows.
+
+# [0.9.6](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.5...v0.9.6) (2026-12-04)
+
+### Other
+
+* Fork build (no detailed notes were kept for this version).
+
+# [0.9.5](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.4...v0.9.5) (2026-12-04)
+
+### Other
+
+* Fork build (no detailed notes were kept for this version).
+
+# [0.9.4](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.3...v0.9.4) (2026-12-04)
+
+### Other
+
+* Fork build (no detailed notes were kept for this version).
+
+# [0.9.3](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.2...v0.9.3) (2026-11-30)
+
+### Other
+
+* Fork build (no detailed notes were kept for this version).
+
+# [0.9.2](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v0.9.1...v0.9.2) (2026-11-18)
+
+### Features
+
+* **MicroG-RE keep-alive:** starts MicroG-RE with Maps and re-binds it if the head unit kills it, so location and sign-in survive in the background.
+
+# 0.9.1 (2026-11-17)
+
+### Features
+
+* Initial build for the Chery Omoda 5: Google Maps Automotive with MicroG-RE on Android 10.
