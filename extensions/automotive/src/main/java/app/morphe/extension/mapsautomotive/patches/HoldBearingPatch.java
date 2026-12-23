@@ -4,46 +4,62 @@ import android.location.Location;
 import android.os.SystemClock;
 
 /**
- * Hold heading when stopped (fork patch).
+ * Hold heading when stopped, and steady heading at low speed (fork patch).
  * <p>
- * Head units with no magnetometer and no gyroscope have no compass, and their GPS reports no
- * course-over-ground once the car is stationary (speed ~0). Google Maps then has nothing to orient
- * "heading up" by, so the map spins while you sit at a light.
+ * Head units with no magnetometer and no gyroscope have no compass, so the arrow's direction comes from the GPS:
+ * the fix's own course, or the line from one position to the next. The Omoda's GPS often gives no course at all and
+ * its position wanders a metre or two sideways; at 15 km/h (about 4 m between fixes) a 2 m wobble turns that line by
+ * 25-30 degrees, and without navigation (which pulls the arrow onto the road) the map swings with it. Stopped, there
+ * is no course at all and the map spins.
  * <p>
  * The patch injects a call to {@link #fix} at the start of Maps' live-fix to internal-location converter
- * (obfuscated {@code nmw.b(Location)} in 26.03.020003.E), so every fix is seen before Maps reads its bearing:
+ * (obfuscated {@code nmw.b(Location)} in 26.03.020003.E), so every fix is seen before Maps reads its bearing.
+ * It keeps a short trail of recent positions; the <b>driven direction</b> is the line from the newest trail point at
+ * least {@link #TRACK_METERS} back (more when the fix is imprecise) to this fix, which a 2 m wobble barely turns.
  * <ul>
- *   <li>While <b>moving</b>, a fix is never changed: Maps orients the map exactly as without the patch. The patch
- *       only remembers the direction of travel: the fix's own bearing when it has one at speed, else the direction
- *       from the last remembered position to this one once the car moved {@link #TRACK_METERS} (the Omoda's GPS
- *       often gives no bearing at all).</li>
- *   <li>While <b>stopped</b>, the fix gets that remembered direction plus a modest bearing accuracy so Maps trusts
- *       it, until {@link #HOLD_MAX_MS}, so a cold start never shows a stale heading.</li>
+ *   <li><b>Stopped or crawling</b> (under {@link #MOVING_MIN_MPS}, ~5 km/h): the fix gets the last good direction plus
+ *       a modest bearing accuracy so Maps trusts it, until {@link #HOLD_MAX_MS}. While crawling the direction still
+ *       follows the driven direction, so a slow bend in traffic turns the arrow.</li>
+ *   <li><b>Slow</b> ({@link #MOVING_MIN_MPS} to {@link #STEADY_MAX_MPS}, ~5-25 km/h): the fix gets the driven direction,
+ *       smoothed ({@link #STEADY_SMOOTHING}), instead of its own course. A real turn shows once about
+ *       {@link #TRACK_METERS} of it are driven. With no driven direction yet, a course close to the last one is used.</li>
+ *   <li><b>Faster</b>: a fix is never changed; the patch only remembers the direction of travel.</li>
  * </ul>
- * Stopped: the car's wheel speed ({@link CarSpeed}) under {@link #CAR_STOPPED_MPS} while it is readable and
- * believed; else the GPS speed (or, for fixes without one, the speed between the last two fixes) under
- * {@link #MOVING_MIN_MPS}. When neither is known, the fix is left alone.
+ * Speed: the car's wheel speed ({@link CarSpeed}) while it is readable and believed; else the GPS speed (or, for fixes
+ * without one, the speed between the last two fixes). When neither is known, the fix is left alone.
  * <p>
- * The car's reading is only believed while the GPS agrees: if the car says "stopped" while the GPS speed says
- * moving for {@link #DISAGREE_MS}, or the position moved more than {@link #DISAGREE_METERS} since the car said
- * "stopped", the car speed is not used again in this process (a head unit can give apps a speed stuck at 0).
+ * The car's reading is only believed while the GPS agrees: if the car says "stopped" (under {@link #CAR_STOPPED_MPS})
+ * while the GPS speed says moving for {@link #DISAGREE_MS}, or the position moved more than {@link #DISAGREE_METERS}
+ * since the car said "stopped", the car speed is not used again in this process (a head unit can give apps a speed
+ * stuck at 0).
  */
 @SuppressWarnings("unused")
 public final class HoldBearingPatch {
     private static final String TAG = "MorpheHoldBearing";
 
-    /** ~5 km/h. Below this, GPS course is mostly position noise. */
+    /** ~5 km/h. Below this, GPS course is mostly position noise: the arrow is held. */
     private static final float MOVING_MIN_MPS = 1.39f;
+    /** ~25 km/h. Below this, a GPS course far from the driven direction is replaced by it. */
+    private static final float STEADY_MAX_MPS = 6.94f;
+    /** How far a GPS course may differ from the driven direction before it counts as a wobble. */
+    private static final float STEADY_MAX_DIFF_DEG = 30f;
+    /** How far the slow-speed arrow moves toward the driven direction per fix (1 = all the way). */
+    private static final float STEADY_SMOOTHING = 0.5f;
+    /** Bearing accuracy stamped on a steadied fix. */
+    private static final float STEADY_ACC_DEG = 15f;
     /** Drop the held heading after this long stopped, so a cold start isn't shown a stale direction. */
     private static final long HOLD_MAX_MS = 15 * 60 * 1000L;
     /** Bearing accuracy stamped on a held fix so Maps treats the heading as reliable. */
     private static final float HELD_ACC_DEG = 8.0f;
     /** Distance driven before the direction between two positions counts as the direction of travel. */
     private static final float TRACK_METERS = 12f;
-    /** A track point this old is too old to give a direction (the car may have turned since). */
+    /** ...or more when fixes are imprecise (twice the accuracy), up to this. */
+    private static final float TRACK_MAX_METERS = 30f;
+    /** A trail point this old is too old to give a direction (the car may have turned since). */
     private static final long TRACK_MAX_AGE_MS = 20_000;
+    private static final int TRAIL_MAX = 40;
 
-    /** ~1 km/h of wheel speed: the car is standing still. */
+    /** ~1 km/h of wheel speed: the car is standing still (used to check the car against the GPS). */
     private static final float CAR_STOPPED_MPS = 0.3f;
     /** How long the GPS may say moving while the car says stopped: covers the GPS's own lag at a stop. */
     private static final long DISAGREE_MS = 3_000;
@@ -56,13 +72,14 @@ public final class HoldBearingPatch {
     /** The last fix, for a speed when a fix has none. */
     private static Location previous;
     private static long previousAt;
-    /** The start of the current track segment, for a direction when fixes have no bearing. */
-    private static Location trackFrom;
-    private static long trackFromAt;
+    /** Recent positions, oldest first, for the driven direction. */
+    private static final java.util.ArrayDeque<Location> trail = new java.util.ArrayDeque<>();
+    private static final java.util.ArrayDeque<Long> trailAt = new java.util.ArrayDeque<>();
     private static float lastBearing;
     private static boolean have;
     private static long lastSet;
     private static String loggedMode;
+    private static int steadied;
 
     private HoldBearingPatch() {
     }
@@ -72,21 +89,21 @@ public final class HoldBearingPatch {
         try {
             if (location == null || !location.hasAccuracy()) return location;   // real GPS fixes only
             long now = SystemClock.elapsedRealtime();
-            float speed = gpsSpeed(location, now);
-            CarSpeed.gps(speed);                    // lets the car speed learn Chery's unit and drop dead signals
+            float gps = gpsSpeed(location, now);
+            CarSpeed.gps(gps);                      // lets the car speed learn Chery's unit and drop dead signals
 
             Float car = CarSpeed.mps();
-            boolean carStopped = car != null && car < CAR_STOPPED_MPS;
-            if (carStopped) {
+            boolean carZero = car != null && car < CAR_STOPPED_MPS;
+            if (carZero) {
                 if (stoppedAt == null) stoppedAt = new Location(location);
                 float moved = location.distanceTo(stoppedAt);
-                if (speed >= MOVING_MIN_MPS || moved > DISAGREE_METERS) {
+                if (gps >= MOVING_MIN_MPS || moved > DISAGREE_METERS) {
                     if (disagreeSince < 0) disagreeSince = now;
                     if (now - disagreeSince >= DISAGREE_MS || moved > DISAGREE_METERS) {
                         CarSpeed.distrust("car " + Math.round(car * 3.6f) + " km/h while the GPS says "
-                                + Math.round(Math.max(speed, 0f) * 3.6f) + " km/h, moved " + Math.round(moved) + " m");
+                                + Math.round(Math.max(gps, 0f) * 3.6f) + " km/h, moved " + Math.round(moved) + " m");
                         car = null;
-                        carStopped = false;
+                        carZero = false;
                         stoppedAt = null;
                     }
                 } else {
@@ -97,19 +114,44 @@ public final class HoldBearingPatch {
                 disagreeSince = -1;
             }
 
-            // Stopped, moving, or unknown (null): the car when it gives a reading, else the GPS.
-            Boolean stopped = car != null ? Boolean.valueOf(carStopped)
-                    : speed >= 0 ? Boolean.valueOf(speed < MOVING_MIN_MPS) : null;
-            logMode(car != null ? "car speed" : speed >= 0 ? "GPS speed" : "no speed");
+            // The car's speed when it gives a reading, else the GPS's; negative = unknown.
+            float speed = car != null ? car : gps;
+            logMode(car != null ? "car speed" : gps >= 0 ? "GPS speed" : "no speed");
+            if (speed < 0) return location;
 
-            if (Boolean.FALSE.equals(stopped)) {
-                remember(location, speed, now);
-            } else if (Boolean.TRUE.equals(stopped)) {
-                trackFrom = null;
+            boolean standing = carZero || (car == null && speed < MOVING_MIN_MPS && trailMoved(location) < TRACK_METERS);
+            if (!standing) addTrail(location, now);
+            Float driven = standing ? null : drivenBearing(location, now);
+
+            if (speed < MOVING_MIN_MPS) {
+                // Stopped or crawling: hold, following the driven direction while crawling.
+                if (driven != null) set(driven, now);
                 if (have && now - lastSet <= HOLD_MAX_MS) {
                     location.setBearing(lastBearing);
                     location.setBearingAccuracyDegrees(HELD_ACC_DEG);
                 }
+            } else if (speed < STEADY_MAX_MPS) {
+                // Slow: the driven direction, smoothed, instead of the fix's course (a missing or wobbling one).
+                Float target = driven;
+                if (target == null && location.hasBearing() && have && now - lastSet <= TRACK_MAX_AGE_MS
+                        && angle(location.getBearing(), lastBearing) <= STEADY_MAX_DIFF_DEG) target = location.getBearing();
+                if (target == null && location.hasBearing() && !(have && now - lastSet <= TRACK_MAX_AGE_MS)) {
+                    set(location.getBearing(), now);               // nothing to steady against yet: leave the fix
+                } else if (have && now - lastSet <= TRACK_MAX_AGE_MS) {
+                    float out = target == null ? lastBearing : blend(lastBearing, target, STEADY_SMOOTHING);
+                    set(out, now);
+                    if (!location.hasBearing() || angle(location.getBearing(), out) > 1f) {
+                        location.setBearing(lastBearing);
+                        location.setBearingAccuracyDegrees(STEADY_ACC_DEG);
+                        if (steadied++ == 0) ReportLog.i(TAG, "Steady heading: the driven direction is used below 25 km/h");
+                    }
+                } else if (target != null) {
+                    set(target, now);
+                }
+            } else {
+                // Faster: the fix is left alone; remember its course, else the driven direction.
+                if (location.hasBearing()) set(location.getBearing(), now);
+                else if (driven != null) set(driven, now);
             }
         } catch (Throwable t) {
             ReportLog.w(TAG, "fix failed", t);
@@ -117,32 +159,51 @@ public final class HoldBearingPatch {
         return location;
     }
 
-    // Moving: the fix's own bearing at speed, else the direction driven since the track point.
-    private static void remember(Location location, float speed, long now) {
-        if (location.hasBearing() && speed >= MOVING_MIN_MPS) {
-            set(location.getBearing(), now);
-            trackFrom = new Location(location);
-            trackFromAt = now;
-            return;
+    private static void addTrail(Location location, long now) {
+        trail.addLast(new Location(location));
+        trailAt.addLast(now);
+        while (trail.size() > TRAIL_MAX || (!trailAt.isEmpty() && now - trailAt.peekFirst() > TRACK_MAX_AGE_MS)) {
+            trail.pollFirst();
+            trailAt.pollFirst();
         }
-        if (trackFrom == null || now - trackFromAt > TRACK_MAX_AGE_MS) {
-            trackFrom = new Location(location);
-            trackFromAt = now;
-            return;
+    }
+
+    /** Distance from the newest trail point, or 0 with no trail. */
+    private static float trailMoved(Location location) {
+        Location last = trail.peekLast();
+        return last == null ? 0f : last.distanceTo(location);
+    }
+
+    /** The line from the newest recent trail point far enough back to this fix, else null. */
+    private static Float drivenBearing(Location location, long now) {
+        float need = Math.max(TRACK_METERS, Math.min(TRACK_MAX_METERS, 2 * location.getAccuracy()));
+        java.util.Iterator<Location> points = trail.descendingIterator();
+        java.util.Iterator<Long> times = trailAt.descendingIterator();
+        while (points.hasNext()) {
+            Location point = points.next();
+            long at = times.next();
+            if (now - at > TRACK_MAX_AGE_MS) break;
+            if (point.distanceTo(location) >= need) return point.bearingTo(location);
         }
-        float distance = trackFrom.distanceTo(location);
-        if (distance < TRACK_METERS || distance < 2 * location.getAccuracy()) return;
-        set(trackFrom.bearingTo(location), now);
-        trackFrom = new Location(location);
-        trackFromAt = now;
+        return null;
+    }
+
+    /** From a toward b by the fraction k, the short way round. */
+    private static float blend(float a, float b, float k) {
+        float d = ((b - a) % 360f + 540f) % 360f - 180f;
+        return a + d * k;
+    }
+
+    private static float angle(float a, float b) {
+        float d = Math.abs(((a - b) % 360f + 360f) % 360f);
+        return d > 180f ? 360f - d : d;
     }
 
     private static void set(float bearing, long now) {
-        lastBearing = bearing < 0 ? bearing + 360f : bearing;
+        lastBearing = ((bearing % 360f) + 360f) % 360f;
         lastSet = now;
         have = true;
     }
-
     // The fix's speed, else the speed since the previous fix (a short gap only), else -1.
     private static float gpsSpeed(Location location, long now) {
         float speed = -1f;
