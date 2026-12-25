@@ -6,6 +6,11 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+### Bug Fixes
+
+* **Hold heading when stopped:** the map no longer has to guess the direction above 25 km/h when the GPS gives none. It now gets the direction actually driven, so a sideways GPS jump on a highway is less likely to put you on the opposite side and turn the map around.
+* **Hold heading when stopped:** starts fresh when MyLauncher switches between the car's GPS and the phone's location, so the step between the two is not taken for a turn.
+
 # [1.1.7](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.6...v1.1.7) (2026-12-23)
 
 ### Features

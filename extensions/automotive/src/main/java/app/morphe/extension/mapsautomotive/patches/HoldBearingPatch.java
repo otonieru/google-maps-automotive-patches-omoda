@@ -23,8 +23,13 @@ import android.os.SystemClock;
  *   <li><b>Slow</b> ({@link #MOVING_MIN_MPS} to {@link #STEADY_MAX_MPS}, ~5-25 km/h): the fix gets the driven direction,
  *       smoothed ({@link #STEADY_SMOOTHING}), instead of its own course. A real turn shows once about
  *       {@link #TRACK_METERS} of it are driven. With no driven direction yet, a course close to the last one is used.</li>
- *   <li><b>Faster</b>: a fix is never changed; the patch only remembers the direction of travel.</li>
+ *   <li><b>Faster</b>: a fix that carries a course is never changed. One without a course (or with exactly 0, which a
+ *       receiver sends when it has none, against the driven direction) gets the driven direction over the last
+ *       {@link #FAST_TRACK_S} seconds of road. Without a course Maps can't tell the two carriageways of a highway apart,
+ *       and one sideways jump puts the car on the opposite one and turns the map round.</li>
  * </ul>
+ * MyLauncher marks fixes that come from the phone; when the source changes the trail starts again, since the step from
+ * one receiver's position to the other's is not a direction of travel.
  * Speed: the car's wheel speed ({@link CarSpeed}) while it is readable and believed; else the GPS speed (or, for fixes
  * without one, the speed between the last two fixes). When neither is known, the fix is left alone.
  * <p>
@@ -58,6 +63,15 @@ public final class HoldBearingPatch {
     /** A trail point this old is too old to give a direction (the car may have turned since). */
     private static final long TRACK_MAX_AGE_MS = 20_000;
     private static final int TRAIL_MAX = 40;
+    /** At speed the driven direction is taken over this many seconds of road (50 m at 90 km/h), up to the maximum. */
+    private static final float FAST_TRACK_S = 2f;
+    private static final float FAST_TRACK_MAX_METERS = 80f;
+    /** A change up to this is smoothed at speed (position noise); a bigger one is a real bend and is followed at once. */
+    private static final float FAST_BEND_DEG = 15f;
+    /** Bearing accuracy stamped on a fix that had no course at speed. */
+    private static final float FAST_ACC_DEG = 15f;
+    /** MyLauncher's mark on fixes from the phone. */
+    private static final String EXTRA_PHONE = "mylauncher.phone";
 
     /** ~1 km/h of wheel speed: the car is standing still (used to check the car against the GPS). */
     private static final float CAR_STOPPED_MPS = 0.3f;
@@ -80,6 +94,8 @@ public final class HoldBearingPatch {
     private static long lastSet;
     private static String loggedMode;
     private static int steadied;
+    private static int filled;
+    private static Boolean fromPhone;
 
     private HoldBearingPatch() {
     }
@@ -89,6 +105,7 @@ public final class HoldBearingPatch {
         try {
             if (location == null || !location.hasAccuracy()) return location;   // real GPS fixes only
             long now = SystemClock.elapsedRealtime();
+            sourceCheck(location);
             float gps = gpsSpeed(location, now);
             CarSpeed.gps(gps);                      // lets the car speed learn Chery's unit and drop dead signals
 
@@ -121,7 +138,8 @@ public final class HoldBearingPatch {
 
             boolean standing = carZero || (car == null && speed < MOVING_MIN_MPS && trailMoved(location) < TRACK_METERS);
             if (!standing) addTrail(location, now);
-            Float driven = standing ? null : drivenBearing(location, now);
+            Float driven = standing ? null : drivenBearing(location, now, speed >= STEADY_MAX_MPS
+                    ? Math.min(FAST_TRACK_MAX_METERS, speed * FAST_TRACK_S) : 0f);
 
             if (speed < MOVING_MIN_MPS) {
                 // Stopped or crawling: hold, following the driven direction while crawling.
@@ -149,14 +167,41 @@ public final class HoldBearingPatch {
                     set(target, now);
                 }
             } else {
-                // Faster: the fix is left alone; remember its course, else the driven direction.
-                if (location.hasBearing()) set(location.getBearing(), now);
-                else if (driven != null) set(driven, now);
+                // Faster: a fix with a course is left alone; one without gets the driven direction.
+                boolean course = location.hasBearing()
+                        && !(location.getBearing() == 0f && driven != null && angle(0f, driven) > STEADY_MAX_DIFF_DEG);
+                boolean fresh = have && now - lastSet <= TRACK_MAX_AGE_MS;
+                if (course) {
+                    set(location.getBearing(), now);
+                } else if (driven != null || fresh) {
+                    if (driven != null) {
+                        set(fresh && angle(lastBearing, driven) <= FAST_BEND_DEG
+                                ? blend(lastBearing, driven, STEADY_SMOOTHING) : driven, now);
+                    }
+                    location.setBearing(lastBearing);
+                    location.setBearingAccuracyDegrees(FAST_ACC_DEG);
+                    if (filled++ == 0) ReportLog.i(TAG, "No GPS course above 25 km/h: the driven direction is used");
+                }
             }
         } catch (Throwable t) {
             ReportLog.w(TAG, "fix failed", t);
         }
         return location;
+    }
+
+    /** The car's GPS or the phone (MyLauncher's Car link): start the trail again when that changes. */
+    private static void sourceCheck(Location location) {
+        android.os.Bundle extras = location.getExtras();
+        boolean phone = extras != null && extras.getBoolean(EXTRA_PHONE);
+        if (fromPhone != null && fromPhone != phone) {
+            trail.clear();
+            trailAt.clear();
+            previous = null;
+            stoppedAt = null;
+            disagreeSince = -1;
+            ReportLog.i(TAG, "Position source: " + (phone ? "phone" : "car's GPS"));
+        }
+        fromPhone = phone;
     }
 
     private static void addTrail(Location location, long now) {
@@ -175,8 +220,8 @@ public final class HoldBearingPatch {
     }
 
     /** The line from the newest recent trail point far enough back to this fix, else null. */
-    private static Float drivenBearing(Location location, long now) {
-        float need = Math.max(TRACK_METERS, Math.min(TRACK_MAX_METERS, 2 * location.getAccuracy()));
+    private static Float drivenBearing(Location location, long now, float atLeast) {
+        float need = Math.max(atLeast, Math.max(TRACK_METERS, Math.min(TRACK_MAX_METERS, 2 * location.getAccuracy())));
         java.util.Iterator<Location> points = trail.descendingIterator();
         java.util.Iterator<Long> times = trailAt.descendingIterator();
         while (points.hasNext()) {
