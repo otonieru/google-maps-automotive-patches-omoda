@@ -20,8 +20,12 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
-// Fork addition: offline maps that stay at 0%. OfflineDownloads.java has the why; both of its switches start off, so
-// this patch changes nothing until the user turns one on in the report screen. What it finds, in 26.03.020003.E:
+// Fork addition: offline maps that stay at 0%. The cause on the Omoda: Google refuses the request for an area's files
+// when it names no country (HTTP 400, INVALID_ARGUMENT), and a head unit without a SIM, with a language without a region,
+// gives Maps none. Where Maps finds none, the country of the car's time zone goes in (OfflineDownloads.country); that has
+// no switch and nothing else changes. The switches are for finding other causes and start off. What it finds, in 26.03.020003.E:
+// - One class (qjr, by "Failed to persist LegalInformation.") answers which country applies: a static method (qjr.g) for
+//   the stored one, or the language's region without one, and one without parameters (qjr.f) that waits for it a moment.
 // - The downloader of offline files asks Maps' offline store for the next one and hands the results back (omr.a and
 //   omr.c, by the names of the store's calls in their error messages). One method of the store (orr.g) logs all its errors,
 //   and one without parameters (orr.j) tells whether Maps has marked the store as damaged.
@@ -59,6 +63,8 @@ private const val A_RUNTIME_EXCEPTION = "Ljava/lang/RuntimeException;"
 private const val INCOGNITO = "Tried to downloadOneFile while in Incognito mode!"
 private const val DOWNLOAD_REQUEST = "DownloadRequest{uri="
 private const val A_STRING = "Ljava/lang/String;"
+private const val LEGAL_COUNTRY = "Failed to persist LegalInformation."
+private const val A_LOCALE = "Ljava/util/Locale;"
 private const val AN_OBJECT = "Ljava/lang/Object;"
 private const val A_THROWABLE = "Ljava/lang/Throwable;"
 private const val A_URI = "Ljava/net/URI;"
@@ -70,7 +76,8 @@ private val offlineLogger = Logger.getLogger("app.morphe.patches.mapsautomotive.
 @Suppress("unused")
 val offlineDownloadsPatch = bytecodePatch(
     name = "Offline map downloads",
-    description = "For offline maps that stay at 0%. Adds to Report Maps, all off at first: ask Google for the files as the " +
+    description = "For offline maps that stay at 0%. When Maps finds no country (no SIM, a language without a region), " +
+        "it gets the one of the car's time zone. Adds to Report Maps, all off at first: ask Google for the files as the " +
         "original Maps, download with Maps' own engine instead of MicroG-RE's, and keep a short log of what happens.",
     default = true,
 ) {
@@ -83,6 +90,26 @@ val offlineDownloadsPatch = bytecodePatch(
         // Everything is found before anything is changed.
         val classes = mutableListOf<ClassDef>()
         classDefForEach { if (!it.type.startsWith(MORPHE_EXTENSION)) classes += it }
+        // The country first and by itself: it is the fix, the rest only helps to find other causes.
+        try {
+            val answers = classes.findCountry()
+            for (answer in answers) mutableMethodOf(answer).let { method ->
+                val at = method.offlineCode().indexOfFirst { it.opcode == Opcode.RETURN_OBJECT }
+                val register = (method.offlineCode()[at] as OneRegisterInstruction).registerA
+                // In place of the return, which jumps may lead to, so they lead to the call.
+                method.replaceInstruction(at, "invoke-static/range { v$register .. v$register }, $OFFLINE_DOWNLOADS->country($A_STRING)$A_STRING")
+                method.addInstructions(
+                    at + 1,
+                    """
+                        move-result-object v$register
+                        return-object v$register
+                    """.trimIndent(),
+                )
+            }
+            offlineLogger.info("Offline downloads: country ${answers.joinToString()}")
+        } catch (error: Exception) {
+            offlineLogger.warning("${error.message}. Without a country from the SIM or the language, offline maps will not download")
+        }
         val found = try {
             classes.findOfflineDownloads()
         } catch (error: Exception) {
@@ -219,6 +246,21 @@ val offlineDownloadsPatch = bytecodePatch(
     }
 }
 
+/** The two methods that answer which country applies, each with one return. */
+private fun List<ClassDef>.findCountry(): List<Method> {
+    val owner = offlineClass("the country") { type -> type.methods.any { it.hasText(LEGAL_COUNTRY) } }
+    val stored = owner.methods.filter { method ->
+        AccessFlags.STATIC.isSet(method.accessFlags) && method.returnType == A_STRING && method.takes().size == 1 &&
+            method.offlineCode().any { it.offlineCall()?.let { call -> call.definingClass == A_LOCALE && call.name == "getCountry" } == true }
+    }.singleOrNull() ?: notOffline("the stored country is not clear in ${owner.type}")
+    val waited = owner.methods.filter {
+        !AccessFlags.STATIC.isSet(it.accessFlags) && it.returnType == A_STRING && it.takes().isEmpty() && it.implementation != null
+    }.singleOrNull() ?: notOffline("the country is not clear in ${owner.type}")
+    return listOf(stored, waited).onEach { method ->
+        if (method.offlineCode().count { it.opcode == Opcode.RETURN_OBJECT } != 1) notOffline("unexpected $method")
+    }
+}
+
 private class OfflineCode(
     val next: Method, val result: Method, val http: ClassDef, val engine: Method, val ask: Method, val listener: ClassDef,
     val request: ClassDef, val request0: Method, val end: ClassDef, val bad: Method, val good: Method, val open: Method,
@@ -346,6 +388,7 @@ private fun Method.headerValues(names: Map<String, String>): List<HeaderValue> {
 }
 
 private val OFFLINE_HOOKS = listOf(
+    Triple("country", listOf(A_STRING), A_STRING),
     Triple("request", listOf(AN_OBJECT, "Z"), "V"),
     Triple("sending", listOf(AN_OBJECT), "V"),
     Triple("certificate", listOf(A_STRING), A_STRING),
