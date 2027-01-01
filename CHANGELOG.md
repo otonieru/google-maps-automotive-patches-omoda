@@ -6,6 +6,8 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+# [1.1.10](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.9...v1.1.10) (2027-01-01)
+
 ### Features
 
 * **Offline map downloads:** new choice *Identify as* in Report Maps, off at first (*This app*). Before any file, Maps asks Google which files an area needs, and names itself by package and certificate. *Car version* and *Phone version* name Google's own Maps in that one request, in case Google refuses the patched app there. Search, routes and sign-in don't change.
