@@ -5,13 +5,14 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
-import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
@@ -22,12 +23,17 @@ import java.util.logging.Logger
 // Fork addition: offline maps that stay at 0%. OfflineDownloads.java has the why; both of its switches start off, so
 // this patch changes nothing until the user turns one on in the report screen. What it finds, in 26.03.020003.E:
 // - The downloader of offline files asks Maps' offline store for the next one and hands the results back (omr.a and
-//   omr.c, by the names of the store's calls in their error messages). The store's error is the third register of the
-//   call that logs it.
+//   omr.c, by the names of the store's calls in their error messages). One method of the store (orr.g) logs all its errors,
+//   and one without parameters (orr.j) tells whether Maps has marked the store as damaged.
+// - Before that, Maps asks Google which files an area needs (osv.f, by "prepareUpdate"). A failed request ends in an exception
+//   that names the error (oso). The answer, good or bad, goes to the store, which judges it (psr.a): both are messages of
+//   bytes, the first two that method gets.
 // - Its HTTP engine (rov) gets a CronetEngine and an Executor, and makes one request per try with its own callback (ror).
 // - The request it is given (rpj) prints as "DownloadRequest{uri=".
 // - The end of a download (ory: onFailure and onSuccess of Guava's FutureCallback) calls omr.c.
 // - The Java engine inside Maps opens its connection in one place (aoeq), into the HttpURLConnection field of its request.
+// - Every request to Google gets its headers from one class (qmq, made per request), which looks up their names in another (qni,
+//   by their texts). It names the app's certificate and package; for the request for the list these can be Google's own.
 // Every find must be the only one. In a Maps version where one is not, this patch does nothing and says so.
 
 private const val OFFLINE_DOWNLOADS = "Lapp/morphe/extension/mapsautomotive/patches/OfflineDownloads;"
@@ -41,6 +47,15 @@ private const val CRONET_JAVA_REQUEST = "Lorg/chromium/net/ExperimentalUrlReques
 private const val HTTP_CONNECTION = "Ljava/net/HttpURLConnection;"
 private const val NEXT_DOWNLOAD = "getNextDownload"
 private const val DOWNLOAD_RESULT = "setDownloadResult"
+private const val LIST_REQUEST = "prepareUpdate"
+private const val LIST_ANSWER = "assessOfflineUpdateResponse"
+private const val NO_ACCOUNT = "Owner{account_id=redacted,user_id="
+private const val CERTIFICATE_HEADER = "X-Android-Cert"
+private const val PACKAGE_HEADER = "X-Android-Package"
+private const val LISTENABLE_FUTURE = "Lcom/google/common/util/concurrent/ListenableFuture;"
+private const val BYTES = "[B"
+private const val AN_EXCEPTION = "Ljava/lang/Exception;"
+private const val A_RUNTIME_EXCEPTION = "Ljava/lang/RuntimeException;"
 private const val INCOGNITO = "Tried to downloadOneFile while in Incognito mode!"
 private const val DOWNLOAD_REQUEST = "DownloadRequest{uri="
 private const val A_STRING = "Ljava/lang/String;"
@@ -55,8 +70,8 @@ private val offlineLogger = Logger.getLogger("app.morphe.patches.mapsautomotive.
 @Suppress("unused")
 val offlineDownloadsPatch = bytecodePatch(
     name = "Offline map downloads",
-    description = "For offline maps that stay at 0%. Adds two switches to Report Maps, both off at first: download with " +
-        "Maps' own engine instead of MicroG-RE's, and keep a short log of what happens to each file.",
+    description = "For offline maps that stay at 0%. Adds to Report Maps, all off at first: ask Google for the files as the " +
+        "original Maps, download with Maps' own engine instead of MicroG-RE's, and keep a short log of what happens.",
     default = true,
 ) {
     compatibleWith(compatibility)
@@ -110,16 +125,62 @@ val offlineDownloadsPatch = bytecodePatch(
                 texts.sortedByDescending { it.first }.forEach { (index, text) ->
                     // Behind the instruction that loads the text, so no jump can pass the hook.
                     if (text == INCOGNITO) method.addInstruction(index + 1, "invoke-static {}, $OFFLINE_DOWNLOADS->incognito()V")
-                    else method.addStoreFailure(index)
                 }
                 method.addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->checked()V")
             }
             mutableMethodOf(result).let { method ->
-                val at = method.implementation!!.instructions.withIndex().filter { stringReferenceOf(it.value)?.string == DOWNLOAD_RESULT }
-                if (at.size != 1) notOffline("expected one message in $method, found ${at.size}")
-                method.addStoreFailure(at.single().index)
                 method.addInstruction(0, "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->finished($A_STRING)V")
             }
+            mutableMethodOf(storeError).addInstruction(0, "invoke-static/range { p1 .. p2 }, $OFFLINE_DOWNLOADS->storeFailed($A_STRING$A_THROWABLE)V")
+            mutableMethodOf(storeBroken).let { method ->
+                val at = method.offlineCode().indexOfFirst { it.opcode == Opcode.RETURN }
+                val answer = (method.offlineCode()[at] as OneRegisterInstruction).registerA
+                method.addInstruction(at, "invoke-static/range { v$answer .. v$answer }, $OFFLINE_DOWNLOADS->storeBroken(Z)V")
+            }
+
+            // Who asks for the list. In the constructor at its end, where its parameters are not needed any more.
+            mutableMethodOf(senderMade).let { method ->
+                method.addInstructions(
+                    method.offlineCode().lastIndex,
+                    """
+                        iget-object p2, p0, $senderRequest
+                        instance-of p1, p2, $listMessage
+                        invoke-static/range { p0 .. p1 }, $OFFLINE_DOWNLOADS->request(${AN_OBJECT}Z)V
+                    """.trimIndent(),
+                )
+            }
+            mutableMethodOf(sender).let { method ->
+                method.headerValues(headerNames).sortedByDescending { it.at }.forEach { (at, register, header) ->
+                    val hook = if (header == CERTIFICATE_HEADER) "certificate" else "packageName"
+                    method.addInstructions(
+                        at,
+                        """
+                            invoke-static/range { v$register .. v$register }, $OFFLINE_DOWNLOADS->$hook($A_STRING)$A_STRING
+                            move-result-object v$register
+                        """.trimIndent(),
+                    )
+                }
+                method.addInstruction(0, "invoke-static/range { p0 .. p0 }, $OFFLINE_DOWNLOADS->sending($AN_OBJECT)V")
+            }
+
+            // The list of files.
+            mutableMethodOf(listRequest).addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->listAsked()V")
+            mutableMethodOf(account).let { method ->
+                val at = method.offlineCode().indexOfFirst { stringReferenceOf(it)?.string == NO_ACCOUNT }
+                method.addInstruction(at + 1, "invoke-static {}, $OFFLINE_DOWNLOADS->noAccount()V")
+            }
+            mutableMethodOf(listError).let {
+                it.addInstruction(it.afterSuper(), "invoke-static/range { p1 .. p2 }, $OFFLINE_DOWNLOADS->listFailed($AN_OBJECT$A_THROWABLE)V")
+            }
+            mutableMethodOf(listAnswer).let { method ->
+                val (answer, verdict) = method.byteResults()
+                for ((index, hook) in listOf(verdict to "listVerdict", answer to "listAnswer")) {
+                    val bytes = (method.offlineCode()[index] as OneRegisterInstruction).registerA
+                    method.addInstruction(index + 1, "invoke-static/range { v$bytes .. v$bytes }, $OFFLINE_DOWNLOADS->$hook($BYTES)V")
+                }
+                method.addInstruction(0, "invoke-static/range { p2 .. p3 }, $OFFLINE_DOWNLOADS->listJudged(II)V")
+            }
+
             mutableMethodOf(request0).let {
                 it.addInstruction(it.afterSuper(), "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->queued($A_URI)V")
             }
@@ -142,17 +203,22 @@ val offlineDownloadsPatch = bytecodePatch(
 
             offlineLogger.info(
                 "Offline downloads: queue $next, result $result, HTTP engine ${http.type}, callback ${listener.type}, " +
-                    "request ${request.type}, end ${end.type}, own connection $open",
+                    "request ${request.type}, end ${end.type}, own connection $open, store error $storeError, damaged $storeBroken, " +
+                    "list $listRequest, its error $listError, answer $listAnswer, account $account, headers $sender for $listMessage",
             )
         }
         IncludedFeatures.features += "offline_engine"
         IncludedFeatures.features += "offline_log"
+        IncludedFeatures.features += "offline_as_car"
+        IncludedFeatures.features += "offline_as_phone"
     }
 }
 
 private class OfflineCode(
     val next: Method, val result: Method, val http: ClassDef, val engine: Method, val ask: Method, val listener: ClassDef,
     val request: ClassDef, val request0: Method, val end: ClassDef, val bad: Method, val good: Method, val open: Method,
+    val storeError: Method, val storeBroken: Method, val listRequest: Method, val listError: Method, val listAnswer: Method, val account: Method,
+    val listMessage: String, val sender: Method, val senderMade: Method, val senderRequest: String, val headerNames: Map<String, String>,
 )
 
 private fun List<ClassDef>.findOfflineDownloads(): OfflineCode {
@@ -185,15 +251,111 @@ private fun List<ClassDef>.findOfflineDownloads(): OfflineCode {
         code.any { it.opensUrl() } && code.any { (it.offlineReference() as? FieldReference)?.let { field ->
             field.type == HTTP_CONNECTION && field.definingClass in javaRequests } == true && it.opcode == Opcode.IPUT_OBJECT }
     }
-    return OfflineCode(next, result, http, engine, ask, listener, request, request0, end, bad, good, open)
+
+    // The store: the call behind its name's text logs the error.
+    val named = next.offlineCode().let { code -> code[code.indexOfFirst { stringReferenceOf(it)?.string == NEXT_DOWNLOAD } + 1].offlineCall() }
+        ?: notOffline("the store's name is not logged")
+    val store = offlineClass("the offline store") { it.type == named.definingClass }
+    val storeError = store.methods.single { it.name == named.name && it.takes() == listOf(A_STRING, AN_EXCEPTION) && it.returnType == "V" }
+    val storeBroken = store.methods.single { it.returnType == "Z" && it.takes().isEmpty() && !AccessFlags.STATIC.isSet(it.accessFlags) }
+    if (storeBroken.offlineCode().count { it.opcode == Opcode.RETURN } != 1) notOffline("unexpected $storeBroken")
+
+    val listRequest = offlineMethod("the request for the list") { it.hasText(LIST_REQUEST) }
+    val listAnswer = offlineMethod("the answer with the list") { it.hasText(LIST_ANSWER) }
+    if (listAnswer.takes().drop(1) != listOf("I", "I")) notOffline("unexpected $listAnswer")
+    listAnswer.byteResults()
+    val account = offlineMethod("the map's account") { it.hasText(NO_ACCOUNT) }
+    val tested = offlineMethod("the end of the request") { it.calls(listAnswer) }.offlineCode()
+        .filter { it.opcode == Opcode.INSTANCE_OF }.map { (it.offlineReference() as TypeReference).type }.toSet()
+    val listError = offlineClass("the request's error") { it.type in tested && it.superclass == A_RUNTIME_EXCEPTION }
+        .methods.single { it.name == "<init>" && it.takes().size == 2 && it.takes()[1] == A_THROWABLE }
+    listError.afterSuper()
+
+    // The request for the list goes out as the first argument of the one call with three that returns a future.
+    val listMessage = listRequest.offlineCode().mapNotNull { it.offlineCall() }
+        .singleOrNull { it.returnType == LISTENABLE_FUTURE && it.parameterTypes.size == 3 }?.parameterTypes?.first()?.toString()
+        ?: notOffline("the request for the list is not sent in $listRequest")
+    val kinds = kindsOf(listMessage)
+    // Which field holds a header's name: the first one written behind its text.
+    val names = offlineMethodOrStatic("the header names") { method ->
+        method.name == "<clinit>" && method.hasText(CERTIFICATE_HEADER) && method.hasText(PACKAGE_HEADER) && method.hasText("X-Gmm-Client-bin")
+    }.offlineCode()
+    val headerNames = listOf(CERTIFICATE_HEADER, PACKAGE_HEADER).associateBy { header ->
+        val at = names.indexOfFirst { stringReferenceOf(it)?.string == header }
+        names.drop(at).first { it.opcode == Opcode.SPUT_OBJECT }.offlineReference().toString()
+    }
+    val sender = offlineMethod("the request's headers") { method ->
+        headerNames.keys.all { name -> method.offlineCode().any { it.opcode == Opcode.SGET_OBJECT && it.offlineReference().toString() == name } }
+    }
+    sender.headerValues(headerNames)
+    val senderClass = single { it.type == sender.definingClass }
+    val senderRequest = senderClass.instanceFields.singleOrNull { it.type in kinds }?.let { "${senderClass.type}->${it.name}:${it.type}" }
+        ?: notOffline("${senderClass.type} holds no request")
+    val senderMade = senderClass.methods.singleOrNull { it.name == "<init>" } ?: notOffline("${senderClass.type} has several constructors")
+    senderMade.offlineCode().let { code ->
+        // One end, which nothing jumps to: what goes in front of it always runs.
+        var address = 0
+        val addresses = code.map { address.also { _ -> address += it.codeUnits } }
+        val jumps = code.indices.mapNotNull { (code[it] as? OffsetInstruction)?.codeOffset?.plus(addresses[it]) }
+        if (senderMade.takes().size < 2 || senderMade.takes().take(2).any { it == "J" || it == "D" } || code.last().opcode != Opcode.RETURN_VOID ||
+            code.count { it.opcode == Opcode.RETURN_VOID } != 1 || addresses.last() in jumps
+        ) notOffline("unexpected $senderMade")
+    }
+    return OfflineCode(
+        next, result, http, engine, ask, listener, request, request0, end, bad, good, open,
+        storeError, storeBroken, listRequest, listError, listAnswer, account, listMessage, sender, senderMade, senderRequest, headerNames,
+    )
+}
+
+/** A class and everything it extends or implements, as far as it is in the APK. */
+private fun List<ClassDef>.kindsOf(type: String): Set<String> {
+    val byType = associateBy { it.type }
+    val found = mutableSetOf<String>()
+    val open = ArrayDeque(listOf(type))
+    while (open.isNotEmpty()) {
+        val next = open.removeFirst()
+        if (next == AN_OBJECT || !found.add(next)) continue
+        byType[next]?.let { open += it.interfaces; it.superclass?.let { parent -> open += parent } }
+    }
+    return found
+}
+
+/** Before which call, and in which register, a header's value is ready. */
+private data class HeaderValue(val at: Int, val register: Int, val header: String)
+
+/** The values of [names]' headers: each name is read from its field, then goes with its value into the next call that takes both. */
+private fun Method.headerValues(names: Map<String, String>): List<HeaderValue> {
+    val code = offlineCode()
+    return names.map { (field, header) ->
+        val read = code.indices.singleOrNull { code[it].opcode == Opcode.SGET_OBJECT && code[it].offlineReference().toString() == field }
+            ?: notOffline("$header is not read once in $this")
+        val name = (code[read] as OneRegisterInstruction).registerA
+        val at = (read + 1..minOf(read + 14, code.lastIndex)).firstOrNull {
+            val call = code[it] as? FiveRegisterInstruction
+            call != null && call.registerCount == 3 && call.registerD == name && code[it].opcode == Opcode.INVOKE_VIRTUAL
+        } ?: notOffline("$header gets no value in $this")
+        if ((read + 1 until at).any { code[it] is OffsetInstruction }) notOffline("$header has a choice of values in $this")
+        HeaderValue(at, (code[at] as FiveRegisterInstruction).registerE, header)
+    }
 }
 
 private val OFFLINE_HOOKS = listOf(
+    Triple("request", listOf(AN_OBJECT, "Z"), "V"),
+    Triple("sending", listOf(AN_OBJECT), "V"),
+    Triple("certificate", listOf(A_STRING), A_STRING),
+    Triple("packageName", listOf(A_STRING), A_STRING),
     Triple("engine", listOf(AN_OBJECT), AN_OBJECT),
     Triple("openConnection", listOf(A_URL), A_CONNECTION),
     Triple("checked", listOf(), "V"),
     Triple("incognito", listOf(), "V"),
-    Triple("storeFailed", listOf(A_THROWABLE), "V"),
+    Triple("storeFailed", listOf(A_STRING, A_THROWABLE), "V"),
+    Triple("storeBroken", listOf("Z"), "V"),
+    Triple("listAsked", listOf(), "V"),
+    Triple("noAccount", listOf(), "V"),
+    Triple("listFailed", listOf(AN_OBJECT, A_THROWABLE), "V"),
+    Triple("listJudged", listOf("I", "I"), "V"),
+    Triple("listAnswer", listOf(BYTES), "V"),
+    Triple("listVerdict", listOf(BYTES), "V"),
     Triple("queued", listOf(A_URI), "V"),
     Triple("asked", listOf(A_STRING), "V"),
     Triple("listening", listOf(AN_OBJECT), "V"),
@@ -229,9 +391,13 @@ private fun List<ClassDef>.offlineClass(label: String, wanted: (ClassDef) -> Boo
     return found.singleOrNull() ?: notOffline("expected one class for $label, found ${found.joinToString { it.type }}")
 }
 
-private fun List<ClassDef>.offlineMethod(label: String, wanted: (Method) -> Boolean): Method {
+private fun List<ClassDef>.offlineMethodOrStatic(label: String, wanted: (Method) -> Boolean): Method {
     val found = flatMap { it.methods }.filter { it.implementation != null && wanted(it) }
-    val method = found.singleOrNull() ?: notOffline("expected one method for $label, found ${found.joinToString()}")
+    return found.singleOrNull() ?: notOffline("expected one method for $label, found ${found.joinToString()}")
+}
+
+private fun List<ClassDef>.offlineMethod(label: String, wanted: (Method) -> Boolean): Method {
+    val method = offlineMethodOrStatic(label, wanted)
     if (AccessFlags.STATIC.isSet(method.accessFlags)) notOffline("$label is static: $method")
     return method
 }
@@ -243,11 +409,10 @@ private fun Method.afterSuper(): Int {
     return 1
 }
 
-/** The text at [index] is the second argument of the call that logs the store's error; the third is the error. */
-private fun MutableMethod.addStoreFailure(index: Int) {
-    val call = implementation!!.instructions[index + 1]
-    val error = (call as? FiveRegisterInstruction)?.takeIf {
-        it.registerCount == 3 && call.offlineCall()?.parameterTypes?.map { type -> type.toString() } == listOf(A_STRING, "Ljava/lang/Exception;")
-    }?.registerE ?: notOffline("unexpected use of the store's message in $this")
-    addInstruction(index + 1, "invoke-static/range { v$error .. v$error }, $OFFLINE_DOWNLOADS->storeFailed($A_THROWABLE)V")
+/** Where a method keeps the first two byte arrays it gets from a call. */
+private fun Method.byteResults(): Pair<Int, Int> {
+    val code = offlineCode()
+    val at = code.indices.filter { code[it].offlineCall()?.returnType == BYTES && code.getOrNull(it + 1)?.opcode == Opcode.MOVE_RESULT_OBJECT }
+    if (at.size < 2) notOffline("expected the answer and the verdict in $this, found ${at.size}")
+    return at[0] + 1 to at[1] + 1
 }

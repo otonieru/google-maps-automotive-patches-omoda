@@ -11,12 +11,15 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,14 +35,20 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Offline map downloads that stay at 0% (patch "Offline map downloads", fork addition). Two switches in the report
- * screen, both off by default:
+ * screen and a choice, all off by default:
  * <p>
  * <b>Engine.</b> Maps fetches the files of an offline area through Cronet, which it takes from Play services, here
  * MicroG-RE, whose Cronet is much older than the one Maps was built for. With the switch on, only the file downloader gets
  * the Java engine that is inside Maps (JavaCronetProvider, on HttpURLConnection). Its HTTPS connections use the head
  * unit's own TLS, because Maps' default one asks Play services again. Everything else in Maps keeps its engine.
  * <p>
- * <b>Log.</b> What Maps does with each file, in files/morphe_offline/log.txt (at most 64 KiB, this app's private
+ * <b>Identity.</b> Before any file, Maps asks Google which files an area needs. Like all its requests, that one names the
+ * app's package and certificate, here those of the patched app. With the choice on "Car version" or "Phone version", this
+ * one request names Google's own Maps instead: the package, and the certificate of Maps for cars (this APK's own, before it
+ * was patched) or of Maps for phones (the one MicroG-RE signs in with). Idea from RestoreMapDataPatch in
+ * bearinmindcat/morphe-patches. Every other request stays as it is.
+ * <p>
+ * <b>Log.</b> How Maps asks Google which files an area needs, what Google answers, and what Maps does with each file, in files/morphe_offline/log.txt (at most 64 KiB, this app's private
  * storage) and in logcat (tag MorpheOffline). It has no addresses but the server's name, and no place names: files are
  * numbered. Turning the switch off deletes it.
  * <p>
@@ -49,14 +58,21 @@ import app.morphe.extension.shared.Utils;
 public final class OfflineDownloads {
     private static final String TAG = "MorpheOffline";
     private static final String DIR = "morphe_offline", FILE = "log.txt";
-    private static final int MAX_FILE_BYTES = 64 * 1024, MAX_LINES_SHOWN = 300, MAX_NUMBERS = 1000, MAX_CAUSES = 4;
+    private static final int MAX_FILE_BYTES = 64 * 1024, MAX_LINES_SHOWN = 300, MAX_NUMBERS = 1000, MAX_CAUSES = 4, MAX_TEXT_CHARS = 160, MAX_KIND_CHARS = 320;
     private static final int CONNECT_TIMEOUT_MS = 20_000, READ_TIMEOUT_MS = 60_000;
     private static final long CHECK_GAP_MS = 10_000;
     /** The head unit's own TLS provider (Conscrypt's name in the platform). */
     private static final String PLATFORM_TLS = "AndroidOpenSSL";
     static final char INFO = 'I', GOOD = 'G', BAD = 'E';
 
+    private static final String GOOGLE_PACKAGE = "com.google.android.apps.maps";
+    /** SHA-1 of the signing certificates, as Maps writes it: upper case, without separators. */
+    private static final String CAR_CERTIFICATE = "58E1C4133F7441EC3D2C270270A14802DA47BA0E",
+            PHONE_CERTIFICATE = "38918A453D07199354F8B19AF05EC6562CED5788";
+
     private static volatile Boolean engineOn, logOn;
+    /** The certificate the list request names, "" for the app's own; null before it is read. */
+    private static volatile String certificate;
     private static final Object lock = new Object(), fileLock = new Object();
     // Guarded by lock.
     private static final Map<String, Integer> numbers = new LinkedHashMap<String, Integer>(64, 0.75f, true) {
@@ -66,10 +82,13 @@ public final class OfflineDownloads {
         }
     };
     private static final Map<Object, Integer> requests = new WeakHashMap<>();
+    private static final Map<Object, Boolean> listRequests = new WeakHashMap<>();
     private static int lastNumber;
-    private static long lastCheck;
+    private static long lastCheck, lastBroken;
     private static ExecutorService writer;
     private static SSLSocketFactory platformTls;
+    /** Whether this thread puts the headers on the request for the list. */
+    private static final ThreadLocal<Boolean> sendingList = new ThreadLocal<>();
     /** The file whose request this thread builds. */
     private static final ThreadLocal<Integer> asking = new ThreadLocal<>();
     /** Why the download this thread reports ended, until Maps hands the result on. */
@@ -101,6 +120,67 @@ public final class OfflineDownloads {
         Boolean on = logOn;
         if (on == null) logOn = on = SafeMode.on(SafeMode.OFFLINE_LOG);
         return on;
+    }
+
+    private static String certificate() {
+        String chosen = certificate;
+        if (chosen == null) {
+            certificate = chosen = SafeMode.on(SafeMode.OFFLINE_AS_CAR) ? CAR_CERTIFICATE
+                    : SafeMode.on(SafeMode.OFFLINE_AS_PHONE) ? PHONE_CERTIFICATE : "";
+        }
+        return chosen;
+    }
+
+    // The identity.
+
+    /** Injection point: the object that puts the headers on one request; [list] when that is the request for the list. */
+    public static void request(Object sender, boolean list) {
+        try {
+            if (!list || certificate().isEmpty()) return;
+            synchronized (lock) {
+                listRequests.put(sender, true);
+            }
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: [sender] starts to put the headers on its request, in this thread. */
+    public static void sending(Object sender) {
+        try {
+            if (certificate().isEmpty()) return;
+            boolean list;
+            synchronized (lock) {
+                list = listRequests.containsKey(sender);
+            }
+            if (list) sendingList.set(true);
+            else sendingList.remove();
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the certificate a request names. */
+    public static String certificate(String own) {
+        try {
+            String chosen = certificate();
+            if (chosen.isEmpty() || sendingList.get() == null) return own;
+            add(INFO, "This request names " + (chosen.equals(CAR_CERTIFICATE) ? "Google's Maps for cars" : "Google's Maps for phones"));
+            return chosen;
+        } catch (Throwable error) {
+            lost(error);
+            return own;
+        }
+    }
+
+    /** Injection point: the package a request names. */
+    public static String packageName(String own) {
+        try {
+            return certificate().isEmpty() || sendingList.get() == null ? own : GOOGLE_PACKAGE;
+        } catch (Throwable error) {
+            lost(error);
+            return own;
+        }
     }
 
     // The engine.
@@ -203,13 +283,138 @@ public final class OfflineDownloads {
         }
     }
 
-    /** Injection point: Maps' offline store failed to answer. */
-    public static void storeFailed(Throwable reason) {
+    /** Injection point: a call of Maps' offline store failed. */
+    public static void storeFailed(String call, Throwable reason) {
         try {
-            if (logOn()) add(BAD, "Maps' offline store failed: " + describe(reason));
+            if (logOn()) add(BAD, "Maps' offline store failed in " + call + ": " + describe(reason));
         } catch (Throwable error) {
             lost(error);
         }
+    }
+
+    /** Injection point: whether Maps has marked its offline store as damaged, which stops every download. */
+    public static void storeBroken(boolean broken) {
+        try {
+            if (!broken || !logOn()) return;
+            synchronized (lock) {
+                long now = SystemClock.elapsedRealtime();
+                if (lastBroken != 0 && now - lastBroken < CHECK_GAP_MS) return;
+                lastBroken = now;
+            }
+            add(BAD, "Maps has marked its offline store as damaged, so nothing is downloaded");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    // The list of files an area needs, which comes before any file.
+
+    /** Injection point: Maps prepares to ask Google for the list. */
+    public static void listAsked() {
+        try {
+            if (logOn()) add(INFO, "Asking Google which files the map needs. " + network());
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the Google account the map belongs to is not signed in to Maps. */
+    public static void noAccount() {
+        try {
+            if (logOn()) add(BAD, "Maps cannot find the Google account this map belongs to");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the request for the list failed. [kind] names the error and what Google said about it. */
+    public static void listFailed(Object kind, Throwable reason) {
+        try {
+            if (logOn()) add(BAD, "Google sent no list: " + clean(String.valueOf(kind), MAX_KIND_CHARS) + " < " + describe(reason));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: Maps judges how the request went, with its own numbers for the cause and the error (0: none). */
+    public static void listJudged(int cause, int error) {
+        try {
+            if (logOn() && error != 0) add(BAD, "Maps' number for that error: " + error + " (asked because of " + cause + ")");
+        } catch (Throwable problem) {
+            lost(problem);
+        }
+    }
+
+    /** Injection point: what came of the request, as Maps hands it to its offline store. Only its size and status are kept. */
+    public static void listAnswer(byte[] message) {
+        try {
+            if (!logOn()) return;
+            Object answer = field(message, 1);
+            if (!(answer instanceof byte[])) return;
+            Object status = field((byte[]) answer, 4);
+            add(INFO, "Google answered, status " + (status == null ? 0 : status) + ", " + ((byte[]) answer).length + " bytes");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the offline store's verdict on the answer. */
+    public static void listVerdict(byte[] message) {
+        try {
+            if (!logOn()) return;
+            Object refused = field(message, 1), later = field(message, 2), asks = field(message, 3);
+            if (refused instanceof byte[]) {
+                Object reason = field((byte[]) refused, 1);
+                add(BAD, "Maps did not accept the answer, reason " + (reason == null ? 0 : reason));
+            } else if (later instanceof byte[]) {
+                Object wait = field((byte[]) later, 1);
+                add(INFO, "Maps asks again in " + (wait instanceof Long ? (Long) wait / 1000 : 0) + " s");
+            } else if (asks instanceof byte[]) {
+                Object size = field((byte[]) asks, 1);
+                add(BAD, "Maps holds the download back: " + (size instanceof Long ? size((Long) size) : "size unknown"));
+            } else {
+                add(GOOD, "List accepted, the files come next");
+            }
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** The last value of a field in a protocol buffer message: a Long, a byte[], or null when it is not there. */
+    static Object field(byte[] message, int wanted) {
+        Object found = null;
+        int[] at = {0};
+        while (message != null && at[0] < message.length) {
+            long tag = varint(message, at);
+            int type = (int) (tag & 7), number = (int) (tag >>> 3);
+            Object value = null;
+            if (type == 0) {
+                value = varint(message, at);
+            } else if (type == 2) {
+                long length = varint(message, at);
+                if (length < 0 || length > message.length - at[0]) return found;
+                value = Arrays.copyOfRange(message, at[0], at[0] + (int) length);
+                at[0] += (int) length;
+            } else if (type == 1) {
+                at[0] += 8;
+            } else if (type == 5) {
+                at[0] += 4;
+            } else {
+                return found;
+            }
+            if (number == wanted && value != null) found = value;
+        }
+        return found;
+    }
+
+    private static long varint(byte[] message, int[] at) {
+        long value = 0;
+        for (int shift = 0; shift < 64 && at[0] < message.length; shift += 7) {
+            byte next = message[at[0]++];
+            value |= (long) (next & 0x7F) << shift;
+            if (next >= 0) break;
+        }
+        return value;
     }
 
     /** Injection point: a file is in the downloader's queue. */
@@ -372,7 +577,7 @@ public final class OfflineDownloads {
         Throwable next = error;
         for (int i = 0; next != null && i < MAX_CAUSES; i++) {
             if (i > 0) text.append(" < ");
-            text.append(next.getClass().getSimpleName());
+            text.append(next.getClass().getSimpleName()).append(numbers(next));
             String message = next.getMessage();
             if (message != null && !message.isEmpty()) text.append(": ").append(clean(message));
             next = next.getCause() == next ? null : next.getCause();
@@ -380,10 +585,31 @@ public final class OfflineDownloads {
         return text.toString();
     }
 
+    // Maps' own errors keep their code in a number field, whose name is not readable any more.
+    private static String numbers(Throwable error) {
+        StringBuilder text = new StringBuilder();
+        Class<?> type = error.getClass();
+        if (type.getClassLoader() == Throwable.class.getClassLoader()) return "";
+        try {
+            for (Field field : type.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != int.class && field.getType() != Integer.class) continue;
+                field.setAccessible(true);
+                text.append(text.length() == 0 ? " " : ", ").append(field.get(error));
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // The name and the message are enough.
+        }
+        return text.toString();
+    }
+
     static String clean(String message) {
+        return clean(message, MAX_TEXT_CHARS);
+    }
+
+    private static String clean(String message, int most) {
         String text = message.replaceAll("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+", "(address)").replaceAll("/(data|storage)/\\S+", "(file)")
                 .replaceAll("\\s+", " ").trim();
-        return text.length() > 160 ? text.substring(0, 159) + "\u2026" : text;
+        return text.length() > most ? text.substring(0, most - 1) + "\u2026" : text;
     }
 
     // The file.

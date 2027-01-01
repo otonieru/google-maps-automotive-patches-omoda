@@ -258,6 +258,18 @@ final class ReportLook {
         return view;
     }
 
+    /** MyLauncher's drop-down for a row: shows the choice and opens the list. */
+    TextView choice(String title, String[] labels, int current, String cancel, java.util.function.IntConsumer picked) {
+        return rowButton(labels[current] + "   \u25be", TEXT, () -> new android.app.AlertDialog.Builder(host)
+                .setTitle(title)
+                .setSingleChoiceItems(labels, current, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which != current) picked.accept(which);
+                })
+                .setNegativeButton(cancel, null)
+                .show());
+    }
+
     /** MyLauncher's switch. The row turns it with {@link #flip}. */
     final class Toggle extends FrameLayout {
         private final View knob = new View(host);
