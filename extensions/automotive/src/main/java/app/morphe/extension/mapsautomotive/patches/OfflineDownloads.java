@@ -12,11 +12,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +29,8 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -58,7 +63,8 @@ import app.morphe.extension.shared.Utils;
 public final class OfflineDownloads {
     private static final String TAG = "MorpheOffline";
     private static final String DIR = "morphe_offline", FILE = "log.txt";
-    private static final int MAX_FILE_BYTES = 64 * 1024, MAX_LINES_SHOWN = 300, MAX_NUMBERS = 1000, MAX_CAUSES = 4, MAX_TEXT_CHARS = 160, MAX_KIND_CHARS = 320;
+    private static final int MAX_FILE_BYTES = 64 * 1024, MAX_LINES_SHOWN = 300, MAX_NUMBERS = 1000, MAX_CAUSES = 4, MAX_TEXT_CHARS = 160, MAX_KIND_CHARS = 320, MAX_DETAIL_CHARS = 900, MAX_OUTLINE_CHARS = 700;
+    private static final Pattern ERROR_CODE = Pattern.compile("errorCode=([A-Z_]+)");
     private static final int CONNECT_TIMEOUT_MS = 20_000, READ_TIMEOUT_MS = 60_000;
     private static final long CHECK_GAP_MS = 10_000;
     /** The head unit's own TLS provider (Conscrypt's name in the platform). */
@@ -87,6 +93,8 @@ public final class OfflineDownloads {
     private static long lastCheck, lastBroken;
     private static ExecutorService writer;
     private static SSLSocketFactory platformTls;
+    /** Whether the request for the list that this thread judges failed. */
+    private static final ThreadLocal<Boolean> failedList = new ThreadLocal<>();
     /** Whether this thread puts the headers on the request for the list. */
     private static final ThreadLocal<Boolean> sendingList = new ThreadLocal<>();
     /** The file whose request this thread builds. */
@@ -327,22 +335,158 @@ public final class OfflineDownloads {
         }
     }
 
-    /** Injection point: the request for the list failed. [kind] names the error and what Google said about it. */
+    /** Injection point: the request for the list failed. [kind] names the error and holds what Google says about it. */
     public static void listFailed(Object kind, Throwable reason) {
         try {
-            if (logOn()) add(BAD, "Google sent no list: " + clean(String.valueOf(kind), MAX_KIND_CHARS) + " < " + describe(reason));
+            if (!logOn()) return;
+            Matcher code = ERROR_CODE.matcher(String.valueOf(kind));
+            Throwable root = reason;
+            for (int i = 0; root != null && root.getCause() != null && root.getCause() != root && i < 10; i++) root = root.getCause();
+            String said = root == null || root.getMessage() == null ? describe(root) : clean(root.getMessage(), MAX_KIND_CHARS);
+            add(BAD, "Google sent no list: " + (code.find() ? code.group(1) + ", " : "") + said);
+            details(kind);
         } catch (Throwable error) {
             lost(error);
         }
     }
 
-    /** Injection point: Maps judges how the request went, with its own numbers for the cause and the error (0: none). */
-    public static void listJudged(int cause, int error) {
-        try {
-            if (logOn() && error != 0) add(BAD, "Maps' number for that error: " + error + " (asked because of " + cause + ")");
-        } catch (Throwable problem) {
-            lost(problem);
+    // What came with the error: messages by their type, each as a string of bytes, in the one Map the error holds.
+    private static void details(Object kind) throws ReflectiveOperationException {
+        boolean any = false;
+        for (Field field : kind == null ? new Field[0] : kind.getClass().getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.getType() != Map.class) continue;
+            field.setAccessible(true);
+            Map<?, ?> map = (Map<?, ?>) field.get(kind);
+            if (map == null) continue;
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                any = true;
+                String type = String.valueOf(entry.getKey());
+                byte[] bytes = bytes(entry.getValue());
+                add(BAD, "Google's details, " + type.substring(type.lastIndexOf('/') + 1) + ": "
+                        + (bytes == null ? "unreadable" : clean(texts(bytes), MAX_DETAIL_CHARS) + " (" + bytes.length + " bytes)"));
+            }
         }
+        if (!any) add(INFO, "Google gave no details about it");
+    }
+
+    // A string of bytes has one public method without parameters that returns them all.
+    private static byte[] bytes(Object value) throws ReflectiveOperationException {
+        if (value instanceof byte[]) return (byte[]) value;
+        for (Class<?> type = value == null ? null : value.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (method.getReturnType() != byte[].class || method.getParameterTypes().length != 0 || Modifier.isStatic(method.getModifiers())) continue;
+                method.setAccessible(true);
+                return (byte[]) method.invoke(value);
+            }
+        }
+        return null;
+    }
+
+    /** The readable texts in a message, whatever its fields are. */
+    static String texts(byte[] message) {
+        StringBuilder all = new StringBuilder(), run = new StringBuilder();
+        for (int i = 0; i <= message.length; i++) {
+            char next = i < message.length ? (char) (message[i] & 0xFF) : 0;
+            if (next >= ' ' && next < 127) {
+                run.append(next);
+                continue;
+            }
+            if (run.length() >= 4) all.append(all.length() == 0 ? "" : " | ").append(run);
+            run.setLength(0);
+        }
+        return all.length() == 0 ? "no text" : all.toString();
+    }
+
+    /** Injection point: the request for the list as Maps' offline store prepared it (field 1 of its message). */
+    public static void listContents(byte[] prepared) {
+        try {
+            if (!logOn()) return;
+            Object request = field(prepared, 1);
+            if (!(request instanceof byte[])) {
+                add(BAD, "Maps' offline store prepared no request");
+                return;
+            }
+            // Its shape only: which fields, how long. The area is in here, so no values.
+            add(INFO, "The request, " + ((byte[]) request).length + " bytes: " + outline((byte[]) request, 3, false));
+            // Field 6 describes the app: the map drawing (1), routing (2), search (3).
+            Object app = field((byte[]) request, 6);
+            if (!(app instanceof byte[])) {
+                add(BAD, "The request does not describe the app");
+                return;
+            }
+            add(INFO, "About the app: " + outline((byte[]) app, 2, true));
+            Object drawing = field((byte[]) app, 1), client = drawing instanceof byte[] ? field((byte[]) drawing, 5) : null;
+            add(INFO, "About its map drawing: " + (client instanceof byte[] ? outline((byte[]) client, 2, true) : "nothing"));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /**
+     * A message's fields by number: "1=en 5{2=3 7:120b}". A length-delimited field is opened as a message down to [depth] when
+     * it reads as one. Without [values] only its shape: a number's place is "#", a text's its length.
+     */
+    static String outline(byte[] message, int depth, boolean values) {
+        StringBuilder text = new StringBuilder();
+        int[] at = {0};
+        while (at[0] < message.length && text.length() < MAX_OUTLINE_CHARS) {
+            long tag = varint(message, at);
+            int type = (int) (tag & 7), number = (int) (tag >>> 3);
+            if (number == 0) return text + " ?";
+            if (text.length() > 0) text.append(' ');
+            text.append(number);
+            if (type == 0) {
+                long value = varint(message, at);
+                text.append(values ? "=" + value : "#");
+            } else if (type == 5 && at[0] + 4 <= message.length) {
+                float value = ByteBuffer.wrap(message, at[0], 4).order(ByteOrder.LITTLE_ENDIAN).getFloat();
+                at[0] += 4;
+                text.append(values ? "=" + value : "#");
+            } else if (type == 1 && at[0] + 8 <= message.length) {
+                at[0] += 8;
+                text.append("#");
+            } else if (type == 2) {
+                long length = varint(message, at);
+                if (length < 0 || length > message.length - at[0]) return text + " ?";
+                byte[] part = Arrays.copyOfRange(message, at[0], at[0] + (int) length);
+                at[0] += (int) length;
+                if (values && length > 0 && length <= 40 && readable(part)) text.append('=').append(new String(part, StandardCharsets.UTF_8));
+                else if (depth > 1 && length > 0 && whole(part)) text.append('{').append(outline(part, depth - 1, values)).append('}');
+                else text.append(':').append(length).append('b');
+            } else {
+                return text + " ?";
+            }
+        }
+        return text.length() > MAX_OUTLINE_CHARS ? text.substring(0, MAX_OUTLINE_CHARS) + "\u2026" : text.toString();
+    }
+
+    private static boolean readable(byte[] part) {
+        for (byte next : part) if (next < ' ' || next == 127) return false;
+        // Not what looks like an identifier.
+        return !new String(part, StandardCharsets.UTF_8).matches("[A-Za-z0-9_=+/-]{20,}");
+    }
+
+    /** Whether the bytes read as one message, to the last of them. */
+    private static boolean whole(byte[] part) {
+        int[] at = {0};
+        while (at[0] < part.length) {
+            long tag = varint(part, at);
+            int type = (int) (tag & 7);
+            if (tag >>> 3 == 0 || tag >>> 3 > 100_000) return false;
+            long skip = type == 1 ? 8 : type == 5 ? 4 : type == 2 ? varint(part, at) : 0;
+            if (type == 0) varint(part, at);
+            else if (type != 1 && type != 2 && type != 5) return false;
+            if (skip < 0 || skip > part.length - at[0]) return false;
+            at[0] += (int) skip;
+        }
+        return true;
+    }
+
+    /** Injection point: Maps judges how the request went. [error]: its number for a failed one, 0 for an answer. */
+    public static void listJudged(int cause, int error) {
+        // A failed request was logged with its error; the store's verdict on it says nothing more.
+        if (error != 0) failedList.set(true);
+        else failedList.remove();
     }
 
     /** Injection point: what came of the request, as Maps hands it to its offline store. Only its size and status are kept. */
@@ -361,7 +505,7 @@ public final class OfflineDownloads {
     /** Injection point: the offline store's verdict on the answer. */
     public static void listVerdict(byte[] message) {
         try {
-            if (!logOn()) return;
+            if (!logOn() || failedList.get() != null) return;
             Object refused = field(message, 1), later = field(message, 2), asks = field(message, 3);
             if (refused instanceof byte[]) {
                 Object reason = field((byte[]) refused, 1);
@@ -607,7 +751,7 @@ public final class OfflineDownloads {
     }
 
     private static String clean(String message, int most) {
-        String text = message.replaceAll("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+", "(address)").replaceAll("/(data|storage)/\\S+", "(file)")
+        String text = message.replaceAll("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+", "(address)").replaceAll("/(data|storage)/\\S+", "(file)").replaceAll("-?\\d{1,3}\\.\\d{3,}", "(number)")
                 .replaceAll("\\s+", " ").trim();
         return text.length() > most ? text.substring(0, most - 1) + "\u2026" : text;
     }

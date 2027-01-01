@@ -6,6 +6,10 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+### Features
+
+* **Offline map downloads:** when Google refuses the request for the file list, the log in Report Maps now shows the details Google sends with the refusal, without the long technical text. It also lists what the request says about the app (language, device model, Android and Maps versions, screen density) and the size of its parts. The map area's own values are never logged.
+
 # [1.1.10](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.9...v1.1.10) (2027-01-01)
 
 ### Features
