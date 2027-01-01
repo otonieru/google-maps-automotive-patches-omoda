@@ -39,8 +39,13 @@ import javax.net.ssl.SSLSocketFactory;
 import app.morphe.extension.shared.Utils;
 
 /**
- * Offline map downloads that stay at 0% (patch "Offline map downloads", fork addition). Two switches in the report
- * screen and a choice, all off by default:
+ * Offline map downloads that stay at 0% (patch "Offline map downloads", fork addition).
+ * <p>
+ * <b>Country.</b> The cause on the Omoda: Google refuses the request for an area's files when it names no country. Maps
+ * gets it from the SIM, the network or the position, else from the region of its language; a head unit without a SIM, set to
+ * "English" without a region, has none. Then {@link #country} gives the one of the car's time zone. Always on.
+ * <p>
+ * For other causes there are two switches in the report screen and a choice, all off by default:
  * <p>
  * <b>Engine.</b> Maps fetches the files of an offline area through Cronet, which it takes from Play services, here
  * MicroG-RE, whose Cronet is much older than the one Maps was built for. With the switch on, only the file downloader gets
@@ -55,7 +60,7 @@ import app.morphe.extension.shared.Utils;
  * <p>
  * <b>Log.</b> How Maps asks Google which files an area needs, what Google answers, and what Maps does with each file, in files/morphe_offline/log.txt (at most 64 KiB, this app's private
  * storage) and in logcat (tag MorpheOffline). It has no addresses but the server's name, and no place names: files are
- * numbered. Turning the switch off deletes it.
+ * numbered. Of the map it names only the country, as a code. Turning the switch off deletes it.
  * <p>
  * Each switch is read once per process, so a change applies after a restart. No hook may throw into Maps.
  */
@@ -77,6 +82,8 @@ public final class OfflineDownloads {
             PHONE_CERTIFICATE = "38918A453D07199354F8B19AF05EC6562CED5788";
 
     private static volatile Boolean engineOn, logOn;
+    /** The country of the car's time zone, asked once per zone: null when the zone has none or Maps never needed it. */
+    private static volatile String zoneCountry, zoneAsked;
     /** The certificate the list request names, "" for the app's own; null before it is read. */
     private static volatile String certificate;
     private static final Object lock = new Object(), fileLock = new Object();
@@ -397,6 +404,32 @@ public final class OfflineDownloads {
         return all.length() == 0 ? "no text" : all.toString();
     }
 
+    /**
+     * Injection point: the country Maps works with, as a two-letter code. It comes from the SIM, the network or the
+     * position, else from the language's region; "" when none has one, and then Google refuses every offline map.
+     * Only then the country of the car's time zone goes in. What Maps knows itself stays as it is.
+     */
+    public static String country(String known) {
+        if (known != null && !known.isEmpty()) return known;
+        String zone = null;
+        try {
+            zone = java.util.TimeZone.getDefault().getID();
+            if (!zone.equals(zoneAsked)) {
+                String region = android.icu.util.TimeZone.getRegion(zone);
+                // Zones that belong to no country, such as GMT+7, have "001", the world.
+                zoneCountry = region != null && region.matches("[A-Z]{2}") ? region : null;
+                zoneAsked = zone;
+                ReportLog.i(TAG, "Maps knows no country; its time zone gives " + (zoneCountry == null ? "none" : zoneCountry));
+            }
+        } catch (Throwable error) {
+            zoneCountry = null;
+            zoneAsked = zone;
+            ReportLog.w(TAG, "No country from the time zone", error);
+        }
+        String found = zoneCountry;
+        return found != null ? found : known;
+    }
+
     /** Injection point: the request for the list as Maps' offline store prepared it (field 1 of its message). */
     public static void listContents(byte[] prepared) {
         try {
@@ -417,6 +450,11 @@ public final class OfflineDownloads {
             add(INFO, "About the app: " + outline((byte[]) app, 2, true));
             Object drawing = field((byte[]) app, 1), client = drawing instanceof byte[] ? field((byte[]) drawing, 5) : null;
             add(INFO, "About its map drawing: " + (client instanceof byte[] ? outline((byte[]) client, 2, true) : "nothing"));
+            // Field 8: the country. Google refuses the request without one.
+            Object country = client instanceof byte[] ? field((byte[]) client, 8) : null;
+            String named = country instanceof byte[] ? new String((byte[]) country, StandardCharsets.UTF_8) : "";
+            if (named.isEmpty()) add(BAD, "Country sent to Google: none. Google refuses a request without one");
+            else add(INFO, "Country sent to Google: " + named + (named.equals(zoneCountry) ? ", from the car's time zone" : ""));
         } catch (Throwable error) {
             lost(error);
         }
