@@ -1,11 +1,9 @@
 package app.morphe.extension.mapsautomotive.patches;
 
-import android.app.ActionBar;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.MenuItem;
 
 /**
  * The problem report's own screen: "Report" and the app's name in the launcher, also opened from the row in
@@ -38,18 +36,12 @@ public final class ReportActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // The manifest gives no theme, so the window would take Maps' application theme.
-        setTheme(android.R.style.Theme_DeviceDefault);
+        // The manifest gives no theme, so the window would take Maps' application theme. The screen has its own title (ReportLook).
+        setTheme(android.R.style.Theme_DeviceDefault_NoActionBar);
         super.onCreate(savedInstanceState);
         boolean indo = UiDensityPatch.isIndonesian(this);
         String name = ReportPatch.reportName(this);
         setTitle(indo || name == null ? ReportPatch.getSettingsTitle(this) : name);
-        ActionBar bar = getActionBar();
-        if (bar != null) {
-            bar.setDisplayHomeAsUpEnabled(true);
-            // The versions an issue asks for, always in view.
-            bar.setSubtitle(ReportPatch.versions(this, indo));
-        }
         ReportUploader.start(getApplicationContext());
         refresh = ReportPatch.attachScreen(this);
         // The update notification opens this screen with the update dialog over it; Recents replays that intent, so not then.
@@ -84,11 +76,13 @@ public final class ReportActivity extends Activity {
         Runnable listener = ReportPatch.onUploadChange(refresh);
         listener.run();
         ReportUploader.setListener(listener);
+        ReportPatch.screenShown(this, true);
     }
 
     @Override
     protected void onPause() {
         ReportUploader.setListener(null);
+        ReportPatch.screenShown(this, false);
         super.onPause();
     }
 
@@ -99,11 +93,7 @@ public final class ReportActivity extends Activity {
     }
 
     @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            finish();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
+    public void onBackPressed() {
+        if (!ReportPatch.closeLog(this)) super.onBackPressed();
     }
 }

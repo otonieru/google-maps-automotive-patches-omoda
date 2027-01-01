@@ -1,0 +1,253 @@
+package app.morphe.patches.mapsautomotive
+
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.android.tools.smali.dexlib2.iface.Method
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import java.util.logging.Logger
+
+// Fork addition: offline maps that stay at 0%. OfflineDownloads.java has the why; both of its switches start off, so
+// this patch changes nothing until the user turns one on in the report screen. What it finds, in 26.03.020003.E:
+// - The downloader of offline files asks Maps' offline store for the next one and hands the results back (omr.a and
+//   omr.c, by the names of the store's calls in their error messages). The store's error is the third register of the
+//   call that logs it.
+// - Its HTTP engine (rov) gets a CronetEngine and an Executor, and makes one request per try with its own callback (ror).
+// - The request it is given (rpj) prints as "DownloadRequest{uri=".
+// - The end of a download (ory: onFailure and onSuccess of Guava's FutureCallback) calls omr.c.
+// - The Java engine inside Maps opens its connection in one place (aoeq), into the HttpURLConnection field of its request.
+// Every find must be the only one. In a Maps version where one is not, this patch does nothing and says so.
+
+private const val OFFLINE_DOWNLOADS = "Lapp/morphe/extension/mapsautomotive/patches/OfflineDownloads;"
+private const val MORPHE_EXTENSION = "Lapp/morphe/extension/"
+private const val CRONET_ENGINE = "Lorg/chromium/net/CronetEngine;"
+private const val CRONET_CALLBACK = "Lorg/chromium/net/UrlRequest\$Callback;"
+private const val CRONET_REQUEST = "Lorg/chromium/net/UrlRequest;"
+private const val CRONET_RESPONSE = "Lorg/chromium/net/UrlResponseInfo;"
+private const val CRONET_ERROR = "Lorg/chromium/net/CronetException;"
+private const val CRONET_JAVA_REQUEST = "Lorg/chromium/net/ExperimentalUrlRequest;"
+private const val HTTP_CONNECTION = "Ljava/net/HttpURLConnection;"
+private const val NEXT_DOWNLOAD = "getNextDownload"
+private const val DOWNLOAD_RESULT = "setDownloadResult"
+private const val INCOGNITO = "Tried to downloadOneFile while in Incognito mode!"
+private const val DOWNLOAD_REQUEST = "DownloadRequest{uri="
+private const val A_STRING = "Ljava/lang/String;"
+private const val AN_OBJECT = "Ljava/lang/Object;"
+private const val A_THROWABLE = "Ljava/lang/Throwable;"
+private const val A_URI = "Ljava/net/URI;"
+private const val A_URL = "Ljava/net/URL;"
+private const val A_CONNECTION = "Ljava/net/URLConnection;"
+private const val AN_EXECUTOR = "Ljava/util/concurrent/Executor;"
+private val offlineLogger = Logger.getLogger("app.morphe.patches.mapsautomotive.OfflineDownloadsPatch")
+
+@Suppress("unused")
+val offlineDownloadsPatch = bytecodePatch(
+    name = "Offline map downloads",
+    description = "For offline maps that stay at 0%. Adds two switches to Report Maps, both off at first: download with " +
+        "Maps' own engine instead of MicroG-RE's, and keep a short log of what happens to each file.",
+    default = true,
+) {
+    compatibleWith(compatibility)
+    dependsOn(automotiveMicroGPatch)
+
+    execute {
+        for ((name, parameters, returnType) in OFFLINE_HOOKS) requireExtensionMethod(OFFLINE_DOWNLOADS, name, parameters, returnType)
+
+        // Everything is found before anything is changed.
+        val classes = mutableListOf<ClassDef>()
+        classDefForEach { if (!it.type.startsWith(MORPHE_EXTENSION)) classes += it }
+        val found = try {
+            classes.findOfflineDownloads()
+        } catch (error: Exception) {
+            // A Maps version this was not written for: no switches, and the rest of the patches still apply.
+            offlineLogger.warning("${error.message}. This Maps version gets no offline download switches")
+            return@execute
+        }
+        found.run {
+            // The engine: the constructor's first parameter, after the superclass's constructor.
+            mutableMethodOf(engine).let { method ->
+                method.addInstructions(
+                    method.afterSuper(),
+                    """
+                        invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->engine($AN_OBJECT)$AN_OBJECT
+                        move-result-object p1
+                        check-cast p1, $CRONET_ENGINE
+                    """.trimIndent(),
+                )
+            }
+            mutableMethodOf(open).let { method ->
+                val at = method.implementation!!.instructions.withIndex().filter { it.value.opensUrl() }.map { it.index }
+                if (at.size != 1) notOffline("expected one URL.openConnection in $method, found ${at.size}")
+                val call = method.implementation!!.instructions[at.single()]
+                val from = when (call) {
+                    is FiveRegisterInstruction -> call.registerC
+                    is RegisterRangeInstruction -> call.startRegister
+                    else -> notOffline("unexpected call ${call.opcode}")
+                }
+                method.replaceInstruction(
+                    at.single(), "invoke-static/range { v$from .. v$from }, $OFFLINE_DOWNLOADS->openConnection($A_URL)$A_CONNECTION",
+                )
+            }
+
+            // The log. Within a method from its end to its start, so the places found stay right.
+            mutableMethodOf(next).let { method ->
+                val texts = method.implementation!!.instructions.withIndex().mapNotNull { (index, instruction) ->
+                    stringReferenceOf(instruction)?.string?.takeIf { it == NEXT_DOWNLOAD || it == INCOGNITO }?.let { index to it }
+                }
+                if (texts.size != 2) notOffline("expected two messages in $method, found ${texts.size}")
+                texts.sortedByDescending { it.first }.forEach { (index, text) ->
+                    // Behind the instruction that loads the text, so no jump can pass the hook.
+                    if (text == INCOGNITO) method.addInstruction(index + 1, "invoke-static {}, $OFFLINE_DOWNLOADS->incognito()V")
+                    else method.addStoreFailure(index)
+                }
+                method.addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->checked()V")
+            }
+            mutableMethodOf(result).let { method ->
+                val at = method.implementation!!.instructions.withIndex().filter { stringReferenceOf(it.value)?.string == DOWNLOAD_RESULT }
+                if (at.size != 1) notOffline("expected one message in $method, found ${at.size}")
+                method.addStoreFailure(at.single().index)
+                method.addInstruction(0, "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->finished($A_STRING)V")
+            }
+            mutableMethodOf(request0).let {
+                it.addInstruction(it.afterSuper(), "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->queued($A_URI)V")
+            }
+            mutableMethodOf(ask).addInstruction(0, "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->asked($A_STRING)V")
+            mutableMethodOf(listener.methods.single { it.name == "<init>" }).let {
+                it.addInstruction(it.afterSuper(), "invoke-static/range { p0 .. p0 }, $OFFLINE_DOWNLOADS->listening($AN_OBJECT)V")
+            }
+            fun heard(name: String, parameters: List<String>, hook: String) {
+                val method = listener.methods.singleOrNull { it.name == name && it.takes() == parameters && it.implementation != null }
+                    ?: notOffline("the callback has no $name")
+                mutableMethodOf(method).addInstruction(
+                    0, "invoke-static/range { p0 .. p${parameters.size} }, $OFFLINE_DOWNLOADS->$hook(${AN_OBJECT.repeat(parameters.size + 1)})V",
+                )
+            }
+            heard("onResponseStarted", listOf(CRONET_REQUEST, CRONET_RESPONSE), "answered")
+            heard("onSucceeded", listOf(CRONET_REQUEST, CRONET_RESPONSE), "received")
+            heard("onFailed", listOf(CRONET_REQUEST, CRONET_RESPONSE, CRONET_ERROR), "broke")
+            mutableMethodOf(bad).addInstruction(0, "invoke-static/range { p1 .. p1 }, $OFFLINE_DOWNLOADS->failed($A_THROWABLE)V")
+            mutableMethodOf(good).addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->succeeded()V")
+
+            offlineLogger.info(
+                "Offline downloads: queue $next, result $result, HTTP engine ${http.type}, callback ${listener.type}, " +
+                    "request ${request.type}, end ${end.type}, own connection $open",
+            )
+        }
+        IncludedFeatures.features += "offline_engine"
+        IncludedFeatures.features += "offline_log"
+    }
+}
+
+private class OfflineCode(
+    val next: Method, val result: Method, val http: ClassDef, val engine: Method, val ask: Method, val listener: ClassDef,
+    val request: ClassDef, val request0: Method, val end: ClassDef, val bad: Method, val good: Method, val open: Method,
+)
+
+private fun List<ClassDef>.findOfflineDownloads(): OfflineCode {
+    val next = offlineMethod("the file queue") { it.hasText(NEXT_DOWNLOAD) && it.hasText(INCOGNITO) }
+    val result = offlineMethod("the file result") {
+        it.definingClass == next.definingClass && it.hasText(DOWNLOAD_RESULT) && it.takes().firstOrNull() == A_STRING
+    }
+    val http = offlineClass("the HTTP engine") { type ->
+        type.methods.any { it.name == "<init>" && it.takes() == listOf(CRONET_ENGINE, AN_EXECUTOR) } &&
+            type.methods.any { it.asksCronet() && it.takes() == listOf(A_STRING) }
+    }
+    val engine = http.methods.single { it.name == "<init>" && it.takes() == listOf(CRONET_ENGINE, AN_EXECUTOR) }
+    val ask = http.methods.single { it.asksCronet() && it.takes() == listOf(A_STRING) }
+    val created = ask.offlineCode().filter { it.opcode == Opcode.NEW_INSTANCE }.map { (it.offlineReference() as TypeReference).type }.toSet()
+    val listener = offlineClass("the request's callback") { it.type in created && it.superclass == CRONET_CALLBACK }
+    val request = offlineClass("the download request") { type ->
+        type.methods.any { it.name == "toString" && it.takes().isEmpty() && it.hasText(DOWNLOAD_REQUEST) } &&
+            type.methods.any { it.name == "<init>" && it.takes().firstOrNull() == A_URI }
+    }
+    val request0 = request.methods.single { it.name == "<init>" && it.takes().firstOrNull() == A_URI }
+    val end = offlineClass("the end of a download") { type ->
+        type.methods.any { it.returnType == "V" && it.takes() == listOf(A_THROWABLE) && it.calls(result) } &&
+            type.methods.any { it.returnType == "V" && it.takes() == listOf(AN_OBJECT) && it.calls(result) }
+    }
+    val bad = end.methods.single { it.returnType == "V" && it.takes() == listOf(A_THROWABLE) && it.calls(result) }
+    val good = end.methods.single { it.returnType == "V" && it.takes() == listOf(AN_OBJECT) && it.calls(result) }
+    val javaRequests = filter { it.superclass == CRONET_JAVA_REQUEST }.map { it.type }.toSet()
+    val open = offlineMethod("Maps' own engine's connection") { method ->
+        val code = method.offlineCode()
+        code.any { it.opensUrl() } && code.any { (it.offlineReference() as? FieldReference)?.let { field ->
+            field.type == HTTP_CONNECTION && field.definingClass in javaRequests } == true && it.opcode == Opcode.IPUT_OBJECT }
+    }
+    return OfflineCode(next, result, http, engine, ask, listener, request, request0, end, bad, good, open)
+}
+
+private val OFFLINE_HOOKS = listOf(
+    Triple("engine", listOf(AN_OBJECT), AN_OBJECT),
+    Triple("openConnection", listOf(A_URL), A_CONNECTION),
+    Triple("checked", listOf(), "V"),
+    Triple("incognito", listOf(), "V"),
+    Triple("storeFailed", listOf(A_THROWABLE), "V"),
+    Triple("queued", listOf(A_URI), "V"),
+    Triple("asked", listOf(A_STRING), "V"),
+    Triple("listening", listOf(AN_OBJECT), "V"),
+    Triple("answered", listOf(AN_OBJECT, AN_OBJECT, AN_OBJECT), "V"),
+    Triple("received", listOf(AN_OBJECT, AN_OBJECT, AN_OBJECT), "V"),
+    Triple("broke", listOf(AN_OBJECT, AN_OBJECT, AN_OBJECT, AN_OBJECT), "V"),
+    Triple("failed", listOf(A_THROWABLE), "V"),
+    Triple("succeeded", listOf(), "V"),
+    Triple("finished", listOf(A_STRING), "V"),
+)
+
+private fun notOffline(message: String): Nothing = throw PatchException("Offline downloads: $message")
+private fun Method.offlineCode(): List<Instruction> = implementation?.instructions?.toList() ?: emptyList()
+private fun Method.takes() = parameterTypes.map { it.toString() }
+private fun Method.hasText(text: String) = implementation?.instructions?.any { stringReferenceOf(it)?.string == text } == true
+private fun Instruction.offlineReference() = (this as? ReferenceInstruction)?.reference
+private fun Instruction.offlineCall() = offlineReference() as? MethodReference
+private fun Instruction.opensUrl() = offlineCall()?.let {
+    it.definingClass == A_URL && it.name == "openConnection" && it.parameterTypes.isEmpty()
+} == true
+private fun Method.asksCronet() = implementation?.instructions?.any {
+    it.offlineCall()?.let { call -> call.definingClass == CRONET_ENGINE && call.name == "newUrlRequestBuilder" } == true
+} == true
+private fun Method.calls(other: Method) = implementation?.instructions?.any {
+    it.offlineCall()?.let { call ->
+        call.definingClass == other.definingClass && call.name == other.name &&
+            call.parameterTypes.map { type -> type.toString() } == other.takes()
+    } == true
+} == true
+
+private fun List<ClassDef>.offlineClass(label: String, wanted: (ClassDef) -> Boolean): ClassDef {
+    val found = filter(wanted)
+    return found.singleOrNull() ?: notOffline("expected one class for $label, found ${found.joinToString { it.type }}")
+}
+
+private fun List<ClassDef>.offlineMethod(label: String, wanted: (Method) -> Boolean): Method {
+    val found = flatMap { it.methods }.filter { it.implementation != null && wanted(it) }
+    val method = found.singleOrNull() ?: notOffline("expected one method for $label, found ${found.joinToString()}")
+    if (AccessFlags.STATIC.isSet(method.accessFlags)) notOffline("$label is static: $method")
+    return method
+}
+
+/** Behind the first call of a constructor, its superclass's. */
+private fun Method.afterSuper(): Int {
+    val first = offlineCode().indexOfFirst { it.opcode == Opcode.INVOKE_DIRECT || it.opcode == Opcode.INVOKE_DIRECT_RANGE }
+    if (name != "<init>" || first != 0 || offlineCode()[0].offlineCall()?.name != "<init>") notOffline("unexpected constructor $this")
+    return 1
+}
+
+/** The text at [index] is the second argument of the call that logs the store's error; the third is the error. */
+private fun MutableMethod.addStoreFailure(index: Int) {
+    val call = implementation!!.instructions[index + 1]
+    val error = (call as? FiveRegisterInstruction)?.takeIf {
+        it.registerCount == 3 && call.offlineCall()?.parameterTypes?.map { type -> type.toString() } == listOf(A_STRING, "Ljava/lang/Exception;")
+    }?.registerE ?: notOffline("unexpected use of the store's message in $this")
+    addInstruction(index + 1, "invoke-static/range { v$error .. v$error }, $OFFLINE_DOWNLOADS->storeFailed($A_THROWABLE)V")
+}
