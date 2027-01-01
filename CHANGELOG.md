@@ -6,6 +6,8 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+# [1.1.12](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.11...v1.1.12) (2027-01-01)
+
 ### Bug Fixes
 
 * **Offline map downloads:** offline maps now download in any language. Google refuses the request for an area's files when it names no country. Maps finds none in a car without a SIM whose language has no region, such as plain "English". It now gets the country of the car's time zone (Asia/Jakarta gives Indonesia). A country that Maps finds itself stays as it is, and the language and units do not change.
