@@ -27,7 +27,7 @@ import java.util.logging.Logger
 //   and one without parameters (orr.j) tells whether Maps has marked the store as damaged.
 // - Before that, Maps asks Google which files an area needs (osv.f, by "prepareUpdate"). A failed request ends in an exception
 //   that names the error (oso). The answer, good or bad, goes to the store, which judges it (psr.a): both are messages of
-//   bytes, the first two that method gets.
+//   bytes, the first two that method gets. In the one that asks, the second is the request as the store prepared it.
 // - Its HTTP engine (rov) gets a CronetEngine and an Executor, and makes one request per try with its own callback (ror).
 // - The request it is given (rpj) prints as "DownloadRequest{uri=".
 // - The end of a download (ory: onFailure and onSuccess of Guava's FutureCallback) calls omr.c.
@@ -164,7 +164,12 @@ val offlineDownloadsPatch = bytecodePatch(
             }
 
             // The list of files.
-            mutableMethodOf(listRequest).addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->listAsked()V")
+            mutableMethodOf(listRequest).let { method ->
+                val made = method.byteResults().second
+                val bytes = (method.offlineCode()[made] as OneRegisterInstruction).registerA
+                method.addInstruction(made + 1, "invoke-static/range { v$bytes .. v$bytes }, $OFFLINE_DOWNLOADS->listContents($BYTES)V")
+                method.addInstruction(0, "invoke-static {}, $OFFLINE_DOWNLOADS->listAsked()V")
+            }
             mutableMethodOf(account).let { method ->
                 val at = method.offlineCode().indexOfFirst { stringReferenceOf(it)?.string == NO_ACCOUNT }
                 method.addInstruction(at + 1, "invoke-static {}, $OFFLINE_DOWNLOADS->noAccount()V")
@@ -262,6 +267,7 @@ private fun List<ClassDef>.findOfflineDownloads(): OfflineCode {
 
     val listRequest = offlineMethod("the request for the list") { it.hasText(LIST_REQUEST) }
     val listAnswer = offlineMethod("the answer with the list") { it.hasText(LIST_ANSWER) }
+    listRequest.byteResults()
     if (listAnswer.takes().drop(1) != listOf("I", "I")) notOffline("unexpected $listAnswer")
     listAnswer.byteResults()
     val account = offlineMethod("the map's account") { it.hasText(NO_ACCOUNT) }
@@ -351,6 +357,7 @@ private val OFFLINE_HOOKS = listOf(
     Triple("storeFailed", listOf(A_STRING, A_THROWABLE), "V"),
     Triple("storeBroken", listOf("Z"), "V"),
     Triple("listAsked", listOf(), "V"),
+    Triple("listContents", listOf(BYTES), "V"),
     Triple("noAccount", listOf(), "V"),
     Triple("listFailed", listOf(AN_OBJECT, A_THROWABLE), "V"),
     Triple("listJudged", listOf("I", "I"), "V"),
