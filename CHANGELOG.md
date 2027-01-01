@@ -6,6 +6,8 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+# [1.1.9](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.8...v1.1.9) (2027-01-01)
+
 ### Features
 
 * **Offline map downloads:** new patch, for offline maps that stay at 0%. Report Maps gets two switches, both off at first: *Use Maps' own download engine* downloads offline maps without MicroG-RE's engine, and *Record offline downloads* keeps a short log of what happens to each file, which you can read on the same screen. The log has no place names, addresses or account, and is deleted when you turn it off.
