@@ -1,14 +1,16 @@
 package app.morphe.extension.mapsautomotive.patches;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.TimePickerDialog;
 import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -17,7 +19,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -28,22 +33,31 @@ import app.morphe.extension.shared.Utils;
  * <p>
  * Maps for Android Automotive takes its day or night colors, for its screens and for the map, from its
  * night mode controller. Its own Day/Night preferences are not stored in this build, so the controller
- * follows the system: night colors while the system configuration is in night mode.
+ * follows the system: night colors while the system configuration is in night mode. Some BYD head units
+ * (the Dolphin's) keep the system in night mode all day; on others the car's day/night setting switches it.
  * <p>
- * The patch passes the controller's night value through {@link #night}: System gives Maps' own value (on the
- * Omoda, MyLauncher's Day &amp; night setting switches the system's night mode from the headlights), Day gives day
- * colors, Night night colors. A change applies at once: the patch makes the controller a {@link Controller}, which
- * runs its update again on the main thread and, when the value changed, refreshes Maps' screens (its cards take
- * their colors when they are bound). A change of the system night flag is applied the same way as soon as Maps'
- * process sees it: a head unit that switches day and night by itself may give Maps' activity the new configuration
- * only when it comes back to the front.
+ * The patch passes the controller's night value through {@link #night}: Day gives day colors, Night
+ * night colors, and Auto night colors while the car's low beam is on (the reading has to hold for
+ * {@link #HOLD_MS} before a change) and day colors while it is off. When the light cannot be read (no
+ * BYD SDK, DiLink 5, the service refusing), Auto keeps Maps' own value. A change applies at once: the
+ * patch makes the controller a {@link Controller}, which runs its update again on the main thread and,
+ * when the value changed, refreshes Maps' screens (its cards take their colors when they are bound). Each Maps
+ * activity has its own controller (the main screen, the floating window's card), and a change goes to all of them. Until
+ * the first reading after Auto starts, Auto keeps the colors Maps has (no flash of night colors when
+ * switching from Day).
  * <p>
- * Auto (time): night colors from the set night start to the set day start (default 18:00 to 06:00,
+ * While Auto shows Maps' own value, a change of the system night flag is applied the same way as soon as
+ * Maps' process sees it: a head unit that switches day and night by itself may give Maps' activity the new
+ * configuration only when it comes back to the front.
+ * <p>
+ * Auto (time) ignores the lights: night colors from the set night start to the set day start (default 18:00 to 06:00,
  * local time; the night may cross midnight). The clock is checked on the main thread just after each minute starts,
  * while Auto (time) is chosen, and a change applies the same way; that check also catches a clock set after a start.
  * <p>
+ * System gives Maps' own value, for head units whose system night mode follows the car's day/night setting.
+ * <p>
  * The controller also turns night on when the car maker's instrument cluster settings ask for it. Without such
- * settings Maps falls back to a map style value, which on some cars says night all day for the
+ * settings (BYD sends none) Maps falls back to a map style value, which on some cars says night all day for the
  * cluster map. That fallback passes through {@link #oemNight}: "not night" while Color scheme is on, so the cluster map
  * and the main map follow the same value.
  */
@@ -60,21 +74,43 @@ public final class ColorScheme {
     private static final String TAG = "MorpheColorScheme";
     private static final String PREFERENCES = "morphe_color_scheme";
     private static final String KEY_CHOICE = "choice";
+    /** The last low beam state Auto used and when (wall clock), for the first colors after a start. */
+    private static final String KEY_LAST_NIGHT = "last_lights_night", KEY_LAST_AT = "last_lights_at";
+    /** How old that state may be to count at a start. */
+    static final long LAST_LIGHTS_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+    /** While the state holds it is stored again this often, so its age counts from the last reading. */
+    private static final long LAST_LIGHTS_STORE_EVERY_MS = 10 * 60 * 1000;
     /** Auto (time): the minute of the day (local time) night colors start, and the one day colors start. */
     private static final String KEY_NIGHT_FROM = "night_from", KEY_DAY_FROM = "day_from";
     static final int DEFAULT_NIGHT_FROM = 18 * 60, DEFAULT_DAY_FROM = 6 * 60;
     static final int MINUTES_PER_DAY = 24 * 60;
     /** Auto (time) checks the clock this long after each minute starts. */
     static final long CLOCK_MARGIN_MS = 250;
-    /** SYSTEM follows the head unit's day/night (Maps' own value). AUTO is the former Auto (headlights), a BYD
-     *  low beam reading: a stored AUTO counts as SYSTEM. */
+    /** SYSTEM follows the head unit's day/night (Maps' own value), for cars whose system mode follows the car's
+     *  day/night setting; Auto follows the low beam, which on some models is the only reliable signal. */
     static final String AUTO = "auto", TIME = "time", SYSTEM = "system", DAY = "day", NIGHT = "night";
     /** In the chooser's order. */
+    // Fork: no Auto (headlights), which reads a BYD's low beam; MyLauncher switches the system's day/night from the headlights.
     private static final String[] CHOICES = {SYSTEM, TIME, DAY, NIGHT};
     /** Where the night value comes from (report and log). */
-    static final String FROM_TIME = "time", FROM_MAPS = "maps",
+    static final String FROM_LIGHTS = "lights", FROM_TIME = "time", FROM_WAITING = "waiting", FROM_MAPS = "maps",
             FROM_CHOICE = "choice", FROM_OFF = "off";
-    private static volatile WeakReference<Controller> controller;
+    /**
+     * How long a new low beam reading has to hold before Auto follows it. A first new reading only marks it pending,
+     * so Auto follows the second known reading in a row, about {@link #POLL_MS} later; half the poll interval leaves a
+     * margin for a poll that runs a little early. A single odd reading does not switch the colors.
+     */
+    static final long HOLD_MS = 500;
+    /** Unknown readings for this long make the low beam unknown: Auto then keeps Maps' value. */
+    static final long UNKNOWN_AFTER_MS = 10000;
+    private static final long POLL_MS = 1000, INIT_RETRY_MS = 30000;
+    /** Failed starts of the light reader before Auto stops trying in this process (Maps' value then). */
+    private static final int MAX_INIT_TRIES = 5;
+    /** The side lights, for the report only, every this many low beam reads. */
+    private static final int SIDE_LIGHTS_EVERY = 10;
+
+    /** Each Maps activity's controller: the main screen's, the floating window's card's (main thread). */
+    private static final List<WeakReference<Controller>> controllers = new ArrayList<>();
     /** Maps' own night value at its last update, null before. */
     private static volatile Boolean mapsNight;
     /** The value given to Maps last and where it came from, null before Maps asked. */
@@ -88,7 +124,24 @@ public final class ColorScheme {
     private static boolean clockRunning;
     private static volatile Boolean switchOn;
     private static Handler main;
+    private static Handler worker;
+    private static BydLightReader reader;
+    private static volatile String lightStatus = "not_started";
+    private static long nextInitAt;
+    private static int initFailures, polls;
+    private static long lastStoredAt;
+    /** No light reading in this process (not a BYD, no BYD SDK, or it failed to start): Auto keeps Maps' value. */
+    private static volatile boolean lightsGivenUp;
+    /** Auto started its light reader and has not finished a first read yet: Auto keeps the colors given last. */
+    private static volatile boolean awaitingFirstRead;
+    private static volatile int lowBeam = BydLightReader.UNKNOWN, sideLights = BydLightReader.UNKNOWN;
+    /** The values as the SDK returned them, for the report; NO_VALUE before a read. */
+    private static volatile int lowBeamRaw = BydLightReader.NO_VALUE, sideLightsRaw = BydLightReader.NO_VALUE;
+    private static final LowBeam lowBeamState = new LowBeam();
     private static volatile String loggedLine;
+    /** The stored last low beam state, read once (main thread); null when none or too old. */
+    private static Boolean lastLights;
+    private static boolean lastLightsRead;
     /** The system night flag of the last configuration Maps' process saw; null before the watch starts (main thread). */
     private static Boolean systemNight;
     private static boolean systemWatchStarted;
@@ -125,19 +178,25 @@ public final class ColorScheme {
      */
     public static boolean night(Controller maps, boolean mapsValue) {
         try {
-            if (maps != null) {
-                WeakReference<Controller> current = controller;
-                if (current == null || current.get() != maps) controller = new WeakReference<>(maps);
-            }
+            if (maps != null && !controllers().contains(maps)) controllers.add(new WeakReference<>(maps));
             mapsNight = mapsValue;
             watchSystemNight();
             boolean on = on();
-            String chosen = on ? choice() : SYSTEM;
+            String chosen = on ? choice() : AUTO;
+            boolean auto = on && AUTO.equals(chosen);
             boolean timed = on && TIME.equals(chosen);
+            if (auto) startLights();
             if (timed) startClock();
-            boolean value = decide(on, chosen, mapsValue, timed && clockNight());
-            String source = source(on, chosen);
-            boolean changed = !Objects.equals(givenNight, value) || !source.equals(givenSource);
+            // The wait flag first: the worker clears it only after it recorded the first reading.
+            boolean awaiting = awaitingFirstRead;
+            Boolean lights = auto ? lowBeamState.stable() : null;
+            boolean waiting = auto && lights == null && awaiting;
+            // While waiting: the colors given last, or at a start the low beam state of the last few hours.
+            Boolean held = !waiting ? null : givenNight != null ? givenNight : lastLights();
+            boolean value = decide(on, chosen, mapsValue, lights, held, timed && clockNight());
+            String source = source(on, chosen, lights, waiting);
+            Boolean before = givenNight;
+            boolean changed = !Objects.equals(before, value) || !source.equals(givenSource);
             givenNight = value;
             givenSource = source;
             String line = (value ? "night" : "day") + " (" + source + ", choice " + chosen + ", Maps " + (mapsValue ? "night" : "day") + ")";
@@ -145,6 +204,9 @@ public final class ColorScheme {
                 loggedLine = line;
                 ReportLog.i(TAG, "Colors " + line);
             }
+            // Maps can ask for one screen alone (a configuration change): the others get the new value too. From here on
+            // the clock check sees no difference any more, so it would leave them in the old colors.
+            if (before != null && before != value) refresh("another screen's change", maps);
             if (changed) saveSnapshot();
             return value;
         } catch (Throwable error) {
@@ -153,23 +215,62 @@ public final class ColorScheme {
         }
     }
 
+    /** The controllers still in use; the others are forgotten (main thread). */
+    private static List<Controller> controllers() {
+        List<Controller> alive = new ArrayList<>();
+        for (Iterator<WeakReference<Controller>> all = controllers.iterator(); all.hasNext(); ) {
+            Controller maps = all.next().get();
+            if (maps != null) alive.add(maps);
+            else all.remove();
+        }
+        return alive;
+    }
+
+    /** The stored last low beam state when it is recent enough ({@link #fresh}); read once per process. */
+    private static Boolean lastLights() {
+        if (lastLightsRead) return lastLights;
+        lastLightsRead = true;
+        try {
+            if (!Utils.isContextSet()) return null;
+            android.content.SharedPreferences preferences =
+                    Utils.getContext().getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+            if (!preferences.contains(KEY_LAST_NIGHT)) return null;
+            long at = preferences.getLong(KEY_LAST_AT, 0);
+            if (fresh(at, System.currentTimeMillis())) lastLights = preferences.getBoolean(KEY_LAST_NIGHT, false);
+        } catch (RuntimeException error) {
+            ReportLog.w(TAG, "Could not read the last low beam state", error);
+        }
+        return lastLights;
+    }
+
     // The decision itself has no Android dependency.
 
-    /** The night value: Day false, Night true, Auto (time) [clockNight]; else (System, or switched off) Maps' value. */
-    static boolean decide(boolean on, String choice, boolean mapsValue, boolean clockNight) {
-        if (!on) return mapsValue;
+    /** Whether a low beam state stored at [at] (wall clock ms) still counts at [now]. */
+    static boolean fresh(long at, long now) {
+        return at > 0 && now >= at && now - at <= LAST_LIGHTS_MAX_AGE_MS;
+    }
+
+    /**
+     * The night value: Maps' value when switched off or System; Day false, Night true; Auto (time) [clockNight]; Auto the
+     * low beam, else [held] (the value given last, while waiting for the first reading), else Maps' value.
+     */
+    static boolean decide(boolean on, String choice, boolean mapsValue, Boolean lowBeamOn, Boolean held, boolean clockNight) {
+        if (!on || SYSTEM.equals(choice)) return mapsValue;
         if (DAY.equals(choice)) return false;
         if (NIGHT.equals(choice)) return true;
         if (TIME.equals(choice)) return clockNight;
-        return mapsValue;
+        if (lowBeamOn != null) return lowBeamOn;
+        return held != null ? held : mapsValue;
     }
 
     /** Where {@link #decide}'s value comes from. */
-    static String source(boolean on, String choice) {
+    static String source(boolean on, String choice, Boolean lowBeamOn, boolean waiting) {
         if (!on) return FROM_OFF;
+        if (SYSTEM.equals(choice)) return FROM_MAPS;
         if (DAY.equals(choice) || NIGHT.equals(choice)) return FROM_CHOICE;
         if (TIME.equals(choice)) return FROM_TIME;
-        return FROM_MAPS;
+        if (lowBeamOn != null) return FROM_LIGHTS;
+        return waiting ? FROM_WAITING : FROM_MAPS;
     }
 
     /** Whether [minute] (of the day) is in the night from [nightFrom] to [dayFrom], which may cross midnight. */
@@ -240,13 +341,182 @@ public final class ColorScheme {
         scheduleClock();
     }
 
-    /** The report screen reads the main process's snapshot: saved again when the colors change. */
+    /**
+     * The low beam as Auto uses it: the first known reading at once, then a new state only after it held for
+     * {@link #HOLD_MS}; unknown again after {@link #UNKNOWN_AFTER_MS} of unknown readings. Thread-safe.
+     */
+    static final class LowBeam {
+        private Boolean stable;
+        private Boolean pending;
+        private long pendingSince, unknownSince = -1;
+
+        /** Records a reading at [now] (ms, monotonic); returns true when the stable state changed. */
+        synchronized boolean observe(int reading, long now) {
+            Boolean before = stable;
+            if (reading != BydLightReader.ON && reading != BydLightReader.OFF) {
+                if (unknownSince < 0) unknownSince = now;
+                if (stable != null && now - unknownSince >= UNKNOWN_AFTER_MS) {
+                    stable = null;
+                    pending = null;
+                }
+                return !Objects.equals(before, stable);
+            }
+            unknownSince = -1;
+            boolean on = reading == BydLightReader.ON;
+            if (stable == null) {
+                stable = on;
+                pending = null;
+            } else if (stable == on) {
+                pending = null;
+            } else if (pending == null || pending != on) {
+                pending = on;
+                pendingSince = now;
+            } else if (now - pendingSince >= HOLD_MS) {
+                stable = on;
+                pending = null;
+            }
+            return !Objects.equals(before, stable);
+        }
+
+        synchronized Boolean stable() {
+            return stable;
+        }
+
+        synchronized void reset() {
+            stable = null;
+            pending = null;
+            unknownSince = -1;
+        }
+    }
+
+    // The low beam reader: a background thread that reads every second while Auto is in use.
+
+    private static synchronized void startLights() {
+        if (worker != null || lightsGivenUp) return;
+        if (!Utils.isContextSet()) return;
+        HandlerThread thread = new HandlerThread(TAG, Process.THREAD_PRIORITY_BACKGROUND);
+        thread.start();
+        awaitingFirstRead = true;
+        worker = new Handler(thread.getLooper());
+        worker.post(ColorScheme::pollLights);
+    }
+
+    // Worker thread only.
+    private static void pollLights() {
+        try {
+            // Decided under the lock startLights takes, so a choice of Auto made meanwhile keeps this worker.
+            synchronized (ColorScheme.class) {
+                if (!on() || !AUTO.equals(choice())) {
+                    lowBeamState.reset();
+                    lowBeam = sideLights = BydLightReader.UNKNOWN;
+                    lowBeamRaw = sideLightsRaw = BydLightReader.NO_VALUE;
+                    awaitingFirstRead = false;
+                    worker.getLooper().quitSafely();
+                    worker = null;
+                    return;
+                }
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (reader == null || !reader.ready()) {
+                if (now < nextInitAt) {
+                    // No reading before the next start attempt: Auto shows Maps' colors meanwhile.
+                    if (awaitingFirstRead) {
+                        awaitingFirstRead = false;
+                        refresh("no low beam reading yet");
+                    }
+                    worker.postDelayed(ColorScheme::pollLights, POLL_MS);
+                    return;
+                }
+                if (reader == null) reader = new BydLightReader();
+                boolean byd = BydBatteryPatch.isByd();
+                String status = byd ? reader.init(Utils.getContext()) : "not_byd";
+                boolean statusChanged = !status.equals(lightStatus);
+                if (statusChanged) ReportLog.i(TAG, "BYD light " + status);
+                lightStatus = status;
+                if (!reader.ready()) {
+                    // The first attempt ends the wait: Auto then shows Maps' colors until a reading.
+                    boolean firstAttempt = awaitingFirstRead;
+                    awaitingFirstRead = false;
+                    if (!byd || ++initFailures >= MAX_INIT_TRIES) {
+                        ReportLog.i(TAG, "No low beam reading in this process: Auto keeps Maps' colors");
+                        synchronized (ColorScheme.class) {
+                            lightsGivenUp = true;
+                            worker.getLooper().quitSafely();
+                            worker = null;
+                        }
+                        refresh("no low beam reading");
+                        saveSnapshot();
+                        return;
+                    }
+                    if (firstAttempt) refresh("light reader not ready");
+                    if (statusChanged) saveSnapshot();
+                    nextInitAt = now + INIT_RETRY_MS;
+                    worker.postDelayed(ColorScheme::pollLights, POLL_MS);
+                    return;
+                }
+                if (statusChanged) saveSnapshot();
+            }
+            int lowRaw = reader.lowBeamRaw();
+            int low = reader.state(lowRaw);
+            boolean rawChanged = lowRaw != lowBeamRaw;
+            lowBeamRaw = lowRaw;
+            lowBeam = low;
+            if (polls++ % SIDE_LIGHTS_EVERY == 0) {
+                int sideRaw = reader.sideLightsRaw();
+                rawChanged |= sideRaw != sideLightsRaw;
+                sideLightsRaw = sideRaw;
+                sideLights = reader.state(sideRaw);
+            }
+            if (rawChanged) ReportLog.i(TAG, "Light raw: low beam " + rawText(lowBeamRaw) + ", side lights " + rawText(sideLightsRaw));
+            // Recorded before the wait ends, so Maps' update never sees neither.
+            boolean stableChanged = lowBeamState.observe(low, now);
+            boolean firstRead = awaitingFirstRead;
+            awaitingFirstRead = false;
+            Boolean stable = lowBeamState.stable();
+            if (stableChanged) {
+                ReportLog.i(TAG, "Low beam " + describe(stable) + " (side lights " + describeReading(sideLights) + ")");
+            }
+            if (stable != null && (stableChanged || now - lastStoredAt >= LAST_LIGHTS_STORE_EVERY_MS)) {
+                storeLastLights(stable);
+                lastStoredAt = now;
+            }
+            if (stableChanged || firstRead) refresh(stableChanged ? "low beam " + describe(stable) : "first low beam reading");
+            if (stableChanged || rawChanged) saveSnapshot();
+        } catch (Throwable error) {
+            ReportLog.w(TAG, "Low beam read failed", error);
+        }
+        Handler current = worker;
+        if (current != null) current.postDelayed(ColorScheme::pollLights, POLL_MS);
+    }
+
+    private static void storeLastLights(boolean night) {
+        try {
+            Utils.getContext().getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_LAST_NIGHT, night).putLong(KEY_LAST_AT, System.currentTimeMillis()).apply();
+        } catch (RuntimeException error) {
+            ReportLog.w(TAG, "Could not store the low beam state", error);
+        }
+    }
+
+    private static String describe(Boolean on) {
+        return on == null ? "unknown" : on ? "on" : "off";
+    }
+
+    private static String rawText(int raw) {
+        return raw == BydLightReader.NO_VALUE ? "none" : String.valueOf(raw);
+    }
+
+    /** The report screen reads the main process's snapshot: saved again when the colors or the lights change. */
     private static void saveSnapshot() {
         try {
             if (Utils.isContextSet()) ReportBuilder.saveSnapshot(Utils.getContext(), true);
         } catch (Throwable error) {
             ReportLog.w(TAG, "Color scheme snapshot not saved", error);
         }
+    }
+
+    private static String describeReading(int reading) {
+        return reading == BydLightReader.ON ? "on" : reading == BydLightReader.OFF ? "off" : "unknown";
     }
 
     private static Handler mainHandler() {
@@ -257,24 +527,33 @@ public final class ColorScheme {
     }
 
     /**
-     * Runs Maps' night mode update again on the main thread, so a new value applies at once; when the value
-     * changed, Maps' screens are refreshed with it. [reason] is for the log.
+     * Runs Maps' night mode update again on the main thread in each Maps activity, so a new value applies at once; where
+     * the value changed, Maps' screens are refreshed with it. [reason] is for the log.
      */
     private static void refresh(String reason) {
+        refresh(reason, null);
+    }
+
+    /** As {@link #refresh(String)}, without [except]'s activity, which has the value already. */
+    private static void refresh(String reason, Controller except) {
         mainHandler().post(() -> {
-            try {
-                WeakReference<Controller> current = controller;
-                Controller maps = current != null ? current.get() : null;
-                if (maps == null || !Utils.isContextSet()) return;
-                if (maps.morpheRefreshNight(liveConfiguration())) {
-                    ReportLog.i(TAG, "Maps' screens refreshed for " + (Boolean.TRUE.equals(givenNight) ? "night" : "day")
-                            + " colors (" + reason + ")");
-                    // The refresh binds a Settings row again with the subtitle it was built with.
-                    subtitleAfterRefresh();
+            if (!Utils.isContextSet()) return;
+            List<Controller> all = controllers();
+            int changed = 0;
+            for (Controller maps : all) {
+                if (maps == except) continue;
+                // One activity that fails does not keep the others in the old colors.
+                try {
+                    if (maps.morpheRefreshNight(liveConfiguration())) changed++;
+                } catch (Throwable error) {
+                    ReportLog.w(TAG, "Color refresh failed", error);
                 }
-            } catch (Throwable error) {
-                ReportLog.w(TAG, "Color refresh failed", error);
             }
+            if (changed == 0) return;
+            ReportLog.i(TAG, "Maps' screens refreshed for " + (Boolean.TRUE.equals(givenNight) ? "night" : "day")
+                    + " colors (" + reason + "), activities " + changed + " of " + all.size());
+            // The refresh binds a Settings row again with the subtitle it was built with.
+            subtitleAfterRefresh();
         });
     }
 
@@ -292,7 +571,7 @@ public final class ColorScheme {
         return application().getResources().getConfiguration();
     }
 
-    // The system night flag, for System while it shows Maps' own value.
+    // The system night flag, for Auto while it shows Maps' own value.
 
     /** Starts the watch once, from Maps' first night update (main thread). */
     private static void watchSystemNight() {
@@ -325,8 +604,9 @@ public final class ColorScheme {
             systemNight = night;
             if (before == null || before == night) return;
             boolean on = on();
-            String chosen = on ? choice() : SYSTEM;
-            String source = source(on, chosen);
+            String chosen = on ? choice() : AUTO;
+            boolean auto = on && AUTO.equals(chosen);
+            String source = source(on, chosen, auto ? lowBeamState.stable() : null, auto && awaitingFirstRead);
             boolean follow = followsSystem(source);
             ReportLog.i(TAG, "System night mode " + (night ? "on" : "off")
                     + (follow ? ": Maps' colors follow it now" : " (colors from " + source + ")"));
@@ -344,6 +624,25 @@ public final class ColorScheme {
     /** The night flag of a Configuration.uiMode value. */
     static boolean nightFlag(int uiMode) {
         return (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Whether Maps shows its night colors now, as given to Maps last; null before Maps' first night update. */
+    static Boolean givenNight() {
+        return givenNight;
+    }
+
+    /**
+     * Whether Maps shows its night colors now: the value given to Maps last, else [context]'s night flag (before Maps'
+     * first night update). Our dialogs use it, so they match the map behind them (BYD keeps the system in night mode).
+     */
+    static boolean nightColors(Context context) {
+        Boolean given = givenNight;
+        if (given != null) return given;
+        try {
+            return nightFlag(context.getResources().getConfiguration().uiMode);
+        } catch (RuntimeException error) {
+            return true;
+        }
     }
 
     // The choice and the switch.
@@ -389,17 +688,16 @@ public final class ColorScheme {
         return new int[]{DEFAULT_NIGHT_FROM, DEFAULT_DAY_FROM};
     }
 
-    /** The stored choice, System when none or unknown. */
+    /** The stored choice, Auto when none or unknown. */
     static String stored(Context context) {
         String value = storedOrNull(context);
-        return value == null ? SYSTEM : value;
+        return value == null || AUTO.equals(value) ? SYSTEM : value;
     }
 
     private static String storedOrNull(Context context) {
         try {
             String value = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString(KEY_CHOICE, null);
             if (value == null) return null;
-            if (AUTO.equals(value)) return SYSTEM;
             for (String each : CHOICES) if (each.equals(value)) return value;
             ReportLog.w(TAG, "Ignoring unknown stored color scheme " + value);
         } catch (RuntimeException error) {
@@ -408,7 +706,7 @@ public final class ColorScheme {
         return null;
     }
 
-    /** For the problem report (main process): the choice, Auto (time)'s times, Maps' value and the value given. */
+    /** For the problem report (main process): the choice, Auto (time)'s times, Maps' value, the value given and the lights. */
     static JSONObject report(Context context) throws JSONException {
         Boolean maps = mapsNight, given = givenNight;
         int[] window = storedTimes(context);
@@ -419,7 +717,21 @@ public final class ColorScheme {
                 .put("maps_night", orNull(maps))
                 .put("night", orNull(given))
                 .put("source", orNull(givenSource))
+                .put("low_beam", orNull(readingName(lowBeam)))
+                .put("low_beam_raw", rawOrNull(lowBeamRaw))
+                .put("low_beam_stable", orNull(lowBeamState.stable()))
+                .put("side_lights", orNull(readingName(sideLights)))
+                .put("side_lights_raw", rawOrNull(sideLightsRaw))
+                .put("light_status", lightStatus)
                 .put("oem_night_fallback", orNull(oemFallback));
+    }
+
+    private static String readingName(int reading) {
+        return reading == BydLightReader.ON ? "on" : reading == BydLightReader.OFF ? "off" : null;
+    }
+
+    private static Object rawOrNull(int raw) {
+        return raw == BydLightReader.NO_VALUE ? JSONObject.NULL : raw;
     }
 
     private static Object orNull(Object value) {
@@ -430,20 +742,25 @@ public final class ColorScheme {
 
     /** Injection point: the row title. */
     public static String getSettingsTitle(Context context) {
-        return UiDensityPatch.isIndonesian(context) ? "Skema warna (Color scheme)" : "Color scheme";
+        return UiDensityPatch.language(context).choose("Day/night colors", "สีกลางวัน/กลางคืน", "Colores de día/noche");
     }
 
     /** Injection point: the row subtitle, the current choice. */
     public static String getSettingsSummary(Context context) {
-        boolean indo = UiDensityPatch.isIndonesian(context);
+        AppLanguage.Language language = UiDensityPatch.language(context);
         if (!SafeMode.on(context, SafeMode.COLOR_SCHEME)) {
-            return (indo ? "Sementara memakai warna Maps · sakelarnya di " : "Maps' colors for now · switch in ")
-                    + ReportPatch.reportPlace(context, indo);
+            return language.choose("Maps' colors for now (back on in ", "ใช้สีของ Maps ชั่วคราว (เปิดคืนใน ",
+                    "Colores de Maps por ahora (se reactivan en ")
+                    + ReportPatch.reportPlace(context, language) + ")";
         }
         // The row is built once per Settings screen, so it names the choice, not the colors at that moment.
         String chosen = stored(context);
         int[] window = storedTimes(context);
-        return choiceLabel(chosen, indo, window);
+        if (AUTO.equals(chosen) && lightsGivenUp) {
+            return rowLabel(AUTO, language, window) + " · " + language.choose("headlights unreadable, Maps' colors",
+                    "อ่านไฟหน้าไม่ได้ ใช้สีของ Maps", "faros ilegibles, colores de Maps");
+        }
+        return rowLabel(chosen, language, window);
     }
 
     /**
@@ -466,16 +783,16 @@ public final class ColorScheme {
             return;
         }
         Activity host = activity;
-        boolean indo = UiDensityPatch.isIndonesian(host);
+        AppLanguage.Language language = UiDensityPatch.language(host);
         String current = stored(host);
         int[] window = storedTimes(host);
         String[] labels = new String[CHOICES.length];
         int checked = 0;
         for (int index = 0; index < CHOICES.length; index++) {
-            labels[index] = choiceLabel(CHOICES[index], indo, window);
+            labels[index] = choiceLabel(CHOICES[index], language, window);
             if (CHOICES[index].equals(current)) checked = index;
         }
-        new AlertDialog.Builder(host)
+        new M3.Builder(host)
                 .setTitle(getSettingsTitle(host))
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     dialog.dismiss();
@@ -487,7 +804,7 @@ public final class ColorScheme {
                     if (CHOICES[which].equals(current)) return;
                     choose(host, CHOICES[which], null, container, shown);
                 })
-                .setNegativeButton(indo ? "Batal" : "Cancel", null)
+                .setNegativeButton(language.choose("Cancel", "ยกเลิก", "Cancelar"), null)
                 .show();
     }
 
@@ -497,35 +814,39 @@ public final class ColorScheme {
      */
     private static void showTimes(Activity host, View container, String[] shown, int nightFrom, int dayFrom) {
         if (host.isFinishing() || host.isDestroyed()) return;
-        boolean indo = UiDensityPatch.isIndonesian(host);
+        AppLanguage.Language language = UiDensityPatch.language(host);
         String[] rows = {
-                (indo ? "Warna malam mulai " : "Night colors from ") + hhmm(nightFrom),
-                (indo ? "Warna siang mulai " : "Day colors from ") + hhmm(dayFrom),
+                language.choose("Night colors from ", "สีกลางคืนตั้งแต่ ", "Colores de noche desde ") + hhmm(nightFrom),
+                language.choose("Day colors from ", "สีกลางวันตั้งแต่ ", "Colores de día desde ") + hhmm(dayFrom),
         };
-        new AlertDialog.Builder(host)
-                .setTitle(indo ? "Otomatis (waktu)" : "Auto (time)")
+        new M3.Builder(host)
+                .setTitle(language.choose("Auto (time)", "อัตโนมัติ (ตามเวลา)", "Automático (hora)"))
                 .setItems(rows, (dialog, which) -> pickTime(host, container, shown, nightFrom, dayFrom, which == 0))
-                .setPositiveButton(indo ? "Simpan" : "Save", (dialog, which) -> {
+                .setPositiveButton(language.choose("Save", "บันทึก", "Guardar"), (dialog, which) -> {
                     if (validTimes(nightFrom, dayFrom)) {
                         choose(host, TIME, new int[]{nightFrom, dayFrom}, container, shown);
                         return;
                     }
-                    new AlertDialog.Builder(host)
-                            .setMessage(indo ? "Warna malam dan warna siang tidak boleh mulai di jam yang sama"
-                                    : "Night colors and day colors cannot start at the same time.")
-                            .setPositiveButton(indo ? "OK" : "OK", null)
+                    new M3.Builder(host)
+                            .setMessage(language.choose("Night colors and day colors cannot start at the same time.",
+                                    "เวลาเริ่มสีกลางคืนกับสีกลางวันต้องไม่ตรงกัน",
+                                    "Los colores de noche y de día no pueden empezar a la misma hora."))
+                            .setPositiveButton(language.choose("OK", "ตกลง", "Aceptar"), null)
                             .setOnDismissListener(message -> showTimes(host, container, shown, nightFrom, dayFrom))
                             .show();
                 })
-                .setNegativeButton(indo ? "Batal" : "Cancel", null)
+                .setNegativeButton(language.choose("Cancel", "ยกเลิก", "Cancelar"), null)
                 .show();
     }
 
-    // Android's time picker (24-hour) for the night start ([night]) or the day start; back to the times either way.
+    // Android's time picker (24-hour) for the night start ([night]) or the day start; back to the times either way. Not
+    // ours to draw: it takes the dark or light theme of Maps' colors, as our M3 dialogs do.
     private static void pickTime(Activity host, View container, String[] shown, int nightFrom, int dayFrom, boolean night) {
         int current = night ? nightFrom : dayFrom;
         try {
-            TimePickerDialog picker = new TimePickerDialog(host, (view, hour, minute) -> {
+            int theme = M3.colors(host).night ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                    : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+            TimePickerDialog picker = new TimePickerDialog(host, theme, (view, hour, minute) -> {
                 int picked = hour * 60 + minute;
                 showTimes(host, container, shown, night ? picked : nightFrom, night ? dayFrom : picked);
             }, current / 60, current % 60, true);
@@ -539,16 +860,17 @@ public final class ColorScheme {
     }
 
     private static void pickHour(Activity host, View container, String[] shown, int nightFrom, int dayFrom, boolean night) {
-        boolean indo = UiDensityPatch.isIndonesian(host);
+        AppLanguage.Language language = UiDensityPatch.language(host);
         String[] hours = new String[24];
         for (int hour = 0; hour < hours.length; hour++) hours[hour] = hhmm(hour * 60);
-        new AlertDialog.Builder(host)
-                .setTitle(night ? (indo ? "Warna malam mulai" : "Night colors from") : (indo ? "Warna siang mulai" : "Day colors from"))
+        new M3.Builder(host)
+                .setTitle(night ? language.choose("Night colors from", "สีกลางคืนตั้งแต่", "Colores de noche desde")
+                        : language.choose("Day colors from", "สีกลางวันตั้งแต่", "Colores de día desde"))
                 .setSingleChoiceItems(hours, (night ? nightFrom : dayFrom) / 60, (dialog, which) -> {
                     dialog.dismiss();
                     showTimes(host, container, shown, night ? which * 60 : nightFrom, night ? dayFrom : which * 60);
                 })
-                .setNegativeButton(indo ? "Batal" : "Cancel", (dialog, which) -> dialog.cancel())
+                .setNegativeButton(language.choose("Cancel", "ยกเลิก", "Cancelar"), (dialog, which) -> dialog.cancel())
                 .setOnCancelListener(dialog -> showTimes(host, container, shown, nightFrom, dayFrom))
                 .show();
     }
@@ -571,20 +893,22 @@ public final class ColorScheme {
         TextView subtitle = updateSubtitle(activity, container, shown);
         subtitleRow = subtitle != null ? new SubtitleRow(activity, subtitle, shown) : null;
         if (on) {
+            if (AUTO.equals(chosen)) startLights();
             if (TIME.equals(chosen)) startClock();
             refresh("choice " + chosen);
             return;
         }
-        boolean indo = UiDensityPatch.isIndonesian(activity);
+        AppLanguage.Language language = UiDensityPatch.language(activity);
         int[] shownTimes = storedTimes(activity);
-        new AlertDialog.Builder(activity)
+        new M3.Builder(activity)
                 .setTitle(getSettingsTitle(activity))
-                .setMessage(indo
-                        ? "Tersimpan. " + choiceLabel(chosen, true, shownTimes) + " dipakai setelah Color scheme dinyalakan lagi di "
-                        + ReportPatch.reportPlace(activity, true)
-                        : "Saved. " + choiceLabel(chosen, false, shownTimes) + " is used once Color scheme is switched on again in "
-                        + ReportPatch.reportPlace(activity, false) + ".")
-                .setPositiveButton(indo ? "OK" : "OK", null)
+                .setMessage(language.choose("Saved. " + choiceLabel(chosen, language, shownTimes) + " is used once Day/night colors is switched on again in "
+                                + ReportPatch.reportPlace(activity, language) + ".",
+                        "บันทึกแล้ว จะใช้" + choiceLabel(chosen, language, shownTimes) + " เมื่อเปิดสีกลางวัน/กลางคืนอีกครั้งใน "
+                                + ReportPatch.reportPlace(activity, language),
+                        "Guardado. " + choiceLabel(chosen, language, shownTimes) + " se usará cuando Colores de día/noche se reactive en "
+                                + ReportPatch.reportPlace(activity, language) + "."))
+                .setPositiveButton(language.choose("OK", "ตกลง", "Aceptar"), null)
                 .show();
     }
 
@@ -666,12 +990,23 @@ public final class ColorScheme {
     }
 
     /** The chooser's and the row's name of a choice; Auto (time) with its times ([window]). */
-    static String choiceLabel(String chosen, boolean indo, int[] window) {
-        if (DAY.equals(chosen)) return indo ? "Siang" : "Day";
-        if (NIGHT.equals(chosen)) return indo ? "Malam" : "Night";
+    /** The Settings row's short form of {@link #choiceLabel}. */
+    static String rowLabel(String chosen, AppLanguage.Language language, int[] window) {
+        if (SYSTEM.equals(chosen)) return language.choose("System", "ตามระบบ", "Sistema");
+        if (TIME.equals(chosen)) return language.choose("By time · ", "ตามเวลา · ", "Por hora · ") + span(window);
+        if (DAY.equals(chosen) || NIGHT.equals(chosen)) return choiceLabel(chosen, language, window);
+        return language.choose("By headlights", "ตามไฟหน้า", "Por faros");
+    }
+
+    static String choiceLabel(String chosen, AppLanguage.Language language, int[] window) {
+        if (DAY.equals(chosen)) return language.choose("Day", "กลางวัน", "Día");
+        if (NIGHT.equals(chosen)) return language.choose("Night", "กลางคืน", "Noche");
+        if (SYSTEM.equals(chosen)) return language.choose("System (head unit day/night)", "ตามระบบ (กลางวัน/กลางคืนของจอ)",
+                "Sistema (día/noche de la unidad)");
         if (TIME.equals(chosen)) {
-            return indo ? "Otomatis (waktu) · malam " + span(window) : "Auto (time) · night " + span(window);
+            return language.choose("Auto (time) · night " + span(window), "อัตโนมัติ (ตามเวลา) · กลางคืน " + span(window),
+                    "Automático (hora) · noche " + span(window));
         }
-        return indo ? "Sistem (siang/malam head unit)" : "System (head unit day/night)";
+        return language.choose("Auto (headlights)", "อัตโนมัติ (ตามไฟหน้า)", "Automático (faros)");
     }
 }

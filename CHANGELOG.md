@@ -6,6 +6,19 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+### Features
+
+* **Google Maps 26.11.300005.E:** these patches now work on this version, and only on it. Use release 1.1.12 for 26.03.020003.E. Google made 26.11 for Android 12L; the changes that let it run on Android 10 come from the original project (0.3.3), which tested them on an Android 10 BYD. Not tested on an Omoda yet.
+* **MicroG-RE 7 stays:** the original project moved to Morphe MicroG 8, which is another app. This fork keeps MicroG-RE 7, so nothing else on the head unit has to change.
+* **Settings:** display size now has − and +. The cluster map's satellite and 3D layers, which were skipped on 26.03, apply on 26.11.
+* **New, on by default:** *Stuck position fix*, *Location in the background* and *Navigation speech*, from the original project.
+* **New, off by default:** *Smooth arrow*, *Tunnel rhythm*, *Position priority*, *Even map motion*, *Speed limits*, *Home and Work shortcuts*, *Zoom buttons*, *Traffic delay and trip bar*, *Floating Maps window*, *Vehicle icon*, *Google account switch* and *Search card starts collapsed*, from the original project.
+* **Language:** Spanish was added, next to English, Bahasa Indonesia and Thai.
+
+### Changes
+
+* **Offline map downloads:** only the fix stays (the country of the car's time zone). The switches and the log that helped to find the cause are gone.
+
 # [1.1.12](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.11...v1.1.12) (2027-01-01)
 
 ### Bug Fixes

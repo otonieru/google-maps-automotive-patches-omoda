@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Split-screen layout. Maps' viewport (Llfg in 120003.E) reads the window size
+ * Split-screen layout. Maps' viewport (Lkuu in 26.11.300005.E) reads the window size
  * through androidx.window, which below API 30 is {@link ApiCompat#getCurrentWindowBounds}, only when
  * it is created and when window insets are applied to the content view. A window resized after that
  * with the same insets keeps the old size: started by Quick Controls straight into split screen, Maps
@@ -117,7 +117,6 @@ public final class WindowRefreshPatch {
             int width = right - left, height = bottom - top, oldWidth = oldRight - oldLeft, oldHeight = oldBottom - oldTop;
             decorWidth = width;
             decorHeight = height;
-            multiWindow = activity.isInMultiWindowMode();
             boolean first = !laidOut;
             laidOut = true;
             boolean moved = noteDisplays();
@@ -125,6 +124,8 @@ public final class WindowRefreshPatch {
                 if (moved) ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
                 return;
             }
+            // A call to the system: not at every layout, which in guidance comes once a second.
+            multiWindow = activity.isInMultiWindowMode();
             densityDpi = activity.getResources().getConfiguration().densityDpi;
             ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
             String reason = (first ? "first layout " : "resized ") + oldWidth + "x" + oldHeight + " -> " + width + "x" + height;
@@ -144,7 +145,10 @@ public final class WindowRefreshPatch {
 
         @Override
         public void onActivityResumed(Activity resumed) {
-            if (resumed == activity) main.post(() -> verify("resume", true));
+            if (resumed != activity) return;
+            // Split screen can come back without a resize.
+            if (laidOut) multiWindow = activity.isInMultiWindowMode();
+            main.post(() -> verify("resume", true));
         }
 
         // The display the window is on and the one its window manager adds popups to: two id reads per layout, the
@@ -175,16 +179,28 @@ public final class WindowRefreshPatch {
         }
 
         @Override public void onActivityCreated(Activity created, Bundle state) { }
-        @Override public void onActivityStarted(Activity started) { }
+
+        // Back on screen in split screen Maps can stay paused, with no resume to read it.
+        @Override
+        public void onActivityStarted(Activity started) {
+            if (started == activity && laidOut) multiWindow = activity.isInMultiWindowMode();
+        }
+
         @Override public void onActivityPaused(Activity paused) { }
         @Override public void onActivityStopped(Activity stopped) { }
         @Override public void onActivitySaveInstanceState(Activity saved, Bundle state) { }
+
+        // The width Maps last measured on this window's display (another Maps screen on another display measures its own).
+        private int measured() {
+            Display display = decor.getDisplay();
+            return display != null ? ApiCompat.lastWindowBoundsWidth(display.getDisplayId()) : ApiCompat.lastWindowBoundsWidth;
+        }
 
         // Asks for the insets again when the width Maps last measured is not the decor's.
         private void verify(String reason, boolean again) {
             try {
                 if (activity.isDestroyed()) return;
-                int measured = ApiCompat.lastWindowBoundsWidth, width = decor.getWidth();
+                int measured = measured(), width = decor.getWidth();
                 if (again) givenUp = -1;
                 if (busy || measured <= 0 || width <= 0 || measured == width) return;
                 if (key(measured, width) == givenUp) return;
@@ -212,7 +228,7 @@ public final class WindowRefreshPatch {
         private void check(String reason, int retry) {
             busy = false;
             if (activity.isDestroyed()) return;
-            int measured = ApiCompat.lastWindowBoundsWidth, width = decor.getWidth();
+            int measured = measured(), width = decor.getWidth();
             if (measured == width || measured <= 0) return;
             if (retry < MAX_RETRIES) {
                 refresh(reason, retry + 1);

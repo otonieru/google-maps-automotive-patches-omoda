@@ -44,37 +44,36 @@ import java.util.logging.Logger
 // Ported from fank-morphe-maps-patches (GoogleMapsMicroGPatch.kt) for the AAOS build of Maps.
 // Manifest identity and minSdk, GmsCore routing, availability, extension context,
 // crash log files (adapted from morphe-patches-library v2.0.0 "Save crash log"),
-// API 30 outline redirection (ApiCompatPatch.kt).
+// API 30 to 32 calls redirected to Android 10 fallbacks (ApiCompatPatch.kt).
 // App name from the "App name" option (AppName.kt), Google TTS warm-up (ported from the phone patch).
 // Remaining API 30 call sites (CloseGuard, NumberFormatter percent, InstallSourceInfo) and
 // Car.createCar without android.car. No exit as the system user where an Android Automotive build
 // runs apps as user 0 (DiLink 5). UI density chosen in Maps' Settings instead of a patch option.
 // Driver side chosen in Maps' Settings: the side of Maps' cards and map buttons (DriverSidePatch.kt).
-// Color scheme chosen in Maps' Settings: System, Auto (time), Day or Night (ColorSchemePatch.kt).
+// Color scheme chosen in Maps' Settings: day or night colors, Auto from the car's low beam (ColorSchemePatch.kt).
 // The cluster map's colors and satellite layer follow the main map (ClusterNightPatch.kt, ClusterLayersPatch.kt).
 // Cronet telemetry off (its logger uses the API 30 StatsEvent).
 // Report a problem (ReportPatch in the extension): a Settings row and its own screen outside Maps,
 // with safe mode and the feature switches (SafeMode), and a launcher icon of its own.
-// Separate patches that depend on this one: Send to car (SendToCarPatch.kt) and 3D buildings
-// (Buildings3dPatch.kt). This fork targets the Chery Omoda head unit (Android 10, API 29); the BYD-only
-// patches of the upstream project (BYD battery, location flicker fix, navigation volume, Android 9) are removed.
+// This fork targets the Chery Omoda head unit: the upstream patches that only work on a BYD are left out (their
+// code in the extension stays, switched off by itself on other cars, so upstream versions merge easily).
 
 internal const val ORIGINAL_PACKAGE_NAME = "com.google.android.apps.maps"
-internal const val PATCHED_PACKAGE_NAME = "app.morphe.android.apps.maps.automotive"
 // Present the phone Maps certificate first; the AAOS certificate
 // (SHA-1 58e1c4133f7441ec3d2c270270a14802da47ba0e) is the fallback.
 private const val SPOOFED_CERT_SHA1 = "38918a453d07199354f8b19af05ec6562ced5788"
 private const val AAOS_CERT_SHA256 = "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00"
 private const val AAOS_CERT_SHA256_ANDROID_13_PLUS = "d22cc500299fb22873a01a010de1c82fbe4d061119b94814dd301dab50cb7678"
-private const val GMS_CORE_PACKAGE_NAME = "app.revanced.android.gms"
+// Fork: MicroG-RE 7 (app.revanced names), which MyLauncher and the other patched apps on the head unit use too. Morphe
+// MicroG 8 is another app (app.morphe names); to move to it, change these four and MicroG.VENDOR in the extension.
 internal const val GMS_CORE_VENDOR_GROUP = "app.revanced"
-internal const val C2DM_PACKAGE_NAME = "app.revanced.android.c2dm"
-private const val MAIN_CLASS = "Lcom/google/android/maps/MapsActivity;"
+private const val GMS_CORE_PACKAGE_NAME = "$GMS_CORE_VENDOR_GROUP.android.gms"
+internal const val C2DM_PACKAGE_NAME = "$GMS_CORE_VENDOR_GROUP.android.c2dm"
+private const val OTHER_GMS_CORE_PACKAGE_NAME = "app.morphe.android.gms"
+internal const val MAIN_CLASS = "Lcom/google/android/maps/MapsActivity;"
 private const val MAIN_ACTIVITY_NAME = "com.google.android.maps.MapsActivity"
 private const val APPLICATION_NAME = "com.google.android.apps.gmm.car.embedded.app.EmbeddedGoogleMapsApplication"
 internal const val APPLICATION_CLASS = "Lcom/google/android/apps/gmm/car/embedded/app/EmbeddedGoogleMapsApplication;"
-// Fork: 120003.E is minSdk 30; older AAOS Maps builds for Android 10 are minSdk 29 (see InputApk.kt).
-private val INPUT_MIN_SDKS = setOf("29", "30")
 private const val OUTPUT_MIN_SDK = "29"
 private const val AUTOMOTIVE_FEATURE = "android.hardware.type.automotive"
 private const val GMS_VERSION_METADATA = "com.google.android.gms.version"
@@ -90,6 +89,8 @@ internal const val REPORT_CLASS = "Lapp/morphe/extension/mapsautomotive/patches/
 internal const val SAFE_MODE_CLASS = "Lapp/morphe/extension/mapsautomotive/patches/SafeMode;"
 // The "Updates" row: whether a newer release is out (0.1.6).
 private const val UPDATE_CHECK_CLASS = "Lapp/morphe/extension/mapsautomotive/patches/UpdateCheck;"
+// The "Morphe MicroG reminder" row: turns the battery whitelist reminder at start on or off.
+private const val MICROG_REMINDERS_CLASS = "Lapp/morphe/extension/mapsautomotive/patches/MicroGReminders;"
 // The report screen: its own process, where Maps' start is skipped, and a launcher entry.
 // The names and the process suffix must match ReportActivity and SafeMode in the extension.
 private const val REPORT_ACTIVITY = "app.morphe.extension.mapsautomotive.patches.ReportActivity"
@@ -129,7 +130,7 @@ internal val compatibility = Compatibility(
     signatures = setOf(AAOS_CERT_SHA256, AAOS_CERT_SHA256_ANDROID_13_PLUS),
     targets = listOf(
         AppTarget(
-            version = null,
+            version = MAPS_VERSION,
             isExperimental = false,
             minSdk = 29,
         ),
@@ -145,6 +146,7 @@ internal val manifestPatch = resourcePatch {
         addReportIcon()
         document("AndroidManifest.xml").use { document ->
             patchManifest(document, appName)
+            restoreAndroid10Resources(mapsActivity(document.documentElement).getAttribute("android:theme"))
         }
     }
 }
@@ -165,7 +167,7 @@ internal object IncludedFeatures {
 val automotiveMicroGPatch = bytecodePatch(
     name = "Google Maps Automotive for MicroG-RE",
     description = "Runs Google Maps for Android Automotive on Android 10 with MicroG-RE 7.3.0, named " +
-        "\"$DEFAULT_APP_NAME\" unless the App name option says otherwise. Adds UI density, language, driver side and color scheme settings, " +
+        "\"$DEFAULT_APP_NAME\" unless the App name option says otherwise. Adds display size, language, driver side and day/night color settings, " +
         "a problem report, an update check and a safe mode. The cluster map uses the main map's colors and satellite layer.",
     default = true,
 ) {
@@ -181,49 +183,45 @@ val automotiveMicroGPatch = bytecodePatch(
         IncludedFeatures.settingsRows += LANGUAGE_CLASS
         IncludedFeatures.settingsRows += DRIVER_SIDE_CLASS
         IncludedFeatures.settingsRows += COLOR_SCHEME_CLASS
-        // Required on every input: MicroG-RE routing, the extension runtime and crash log, no android.car.
         rewriteGmsCoreStrings()
+        patchLocationServiceAction()
         patchExtensionRuntime()
         patchAvailabilityChecks()
         patchPatchesReleaseVersion()
         injectExtensionContext()
         injectGmsCoreCheck()
+        injectNavigationTtsWarmup()
+        injectWindowRefresh()
+        redirectNewApiMembers()
+        replaceWindowBoundsCalls()
+        replaceInstallSourceCalls()
+        replaceCloseGuardCalls()
+        replacePercentFormatChains()
+        guardInsetsAnimationCallbackSetter()
+        guardViewTranslationSetter()
+        guardTypefaceFontLookup()
+        guardResourcesLoaderTheme()
+        useGlyphOutlinesWithoutTextShaper()
+        replaceAccessibilityEventConstructors()
         guardCarCreation()
-        // Required on 120003.E, lenient on a minSdk 29 input (fork, InputApk.kt).
-        optionalOnApi29("location service action") { patchLocationServiceAction() }
-        optionalOnApi29("system-user exit") { skipSystemUserExit() }
-        optionalOnApi29("navigation TTS warm-up") { injectNavigationTtsWarmup() }
-        optionalOnApi29("split-screen window refresh") { injectWindowRefresh() }
-        // Android 11 (API 30) code on Android 10: only for the minSdk 30 input.
-        api30OnlyStep("API 30 outlines") { redirectApiModelOutlines() }
-        api30OnlyStep("window bounds calls") { replaceWindowBoundsCalls() }
-        api30OnlyStep("install source calls") { replaceInstallSourceCalls() }
-        api30OnlyStep("CloseGuard calls") { replaceCloseGuardCalls() }
-        api30OnlyStep("percent format chains") { replacePercentFormatChains() }
-        api30OnlyStep("insets animation callback") { guardInsetsAnimationCallbackSetter() }
-        // Comfort features: their Settings rows are dropped when their hooks are skipped.
-        if (!optionalOnApi29("UI density and language") { applyUiDensity() }) {
-            IncludedFeatures.settingsRows -= UI_DENSITY_CLASS
-            IncludedFeatures.settingsRows -= LANGUAGE_CLASS
-        }
-        if (!optionalOnApi29("driver side") { useDriverSide() }) IncludedFeatures.settingsRows -= DRIVER_SIDE_CLASS
-        if (!optionalOnApi29("color scheme") { useColorScheme() }) IncludedFeatures.settingsRows -= COLOR_SCHEME_CLASS
-        optionalOnApi29("cluster colors") { useCarColorsOnCluster() }
-        optionalOnApi29("cluster satellite") { useCarSatelliteOnCluster() }
+        guardCarPower()
+        skipSystemUserExit()
+        keepMapsWithoutSystemPages()
+        applyUiDensity()
+        useDriverSide()
+        useColorScheme()
+        useCarColorsOnCluster()
+        useCarSatelliteOnCluster()
+        recordGoogleFlags()
+        keepOlderRenderer()
+        keepTrafficLines()
+        recordRouteRestore()
     }
 
     finalize {
-        optionalOnApi29("Settings rows") {
-            addSettingsRows(IncludedFeatures.settingsRows + REPORT_CLASS + UPDATE_CHECK_CLASS)
-        }
-        optionalOnApi29("safe mode start") { startSafeMode() }
+        addSettingsRows(IncludedFeatures.settingsRows + MICROG_REMINDERS_CLASS + REPORT_CLASS + UPDATE_CHECK_CLASS)
+        startSafeMode()
         writeIncludedFeatures(IncludedFeatures.features)
-        if (InputApk.isApi29) {
-            inputApkLogger.info(
-                "API 29 input done. Skipped optional steps: " +
-                    InputApk.skippedSteps.ifEmpty { listOf("none") }.joinToString(),
-            )
-        }
     }
 }
 
@@ -234,14 +232,14 @@ private fun patchManifest(document: Document, appName: String) {
     val usesSdk = requireAutomotiveInput(manifest)
     val appOwnedPermissionRenames = collectAppOwnedPermissionRenames(document)
 
-    manifest.setAttribute("package", PATCHED_PACKAGE_NAME)
+    manifest.setAttribute("package", APP_PACKAGE_NAME)
     usesSdk.setAttribute("android:minSdkVersion", OUTPUT_MIN_SDK)
     leaveSharedUser(manifest)
 
     rewriteManifestAttributes(manifest, appOwnedPermissionRenames)
     validateAppOwnedPermissionRenames(document, appOwnedPermissionRenames)
     val movedComponents = moveToRenamedMainProcess(manifest)
-    logger.info("Moved $movedComponents components from process $ORIGINAL_PACKAGE_NAME to $PATCHED_PACKAGE_NAME")
+    logger.info("Moved $movedComponents components from process $ORIGINAL_PACKAGE_NAME to $APP_PACKAGE_NAME")
     val renamedLabels = renameAppLabels(manifest, appName)
     logger.info("Set $renamedLabels app and chooser labels to \"$appName\"")
     ensureQueryPackage(document, manifest)
@@ -296,8 +294,7 @@ private fun addReportActivity(document: Document, manifest: Element, reportLabel
     val components = application.directChildren("activity") + application.directChildren("activity-alias")
     val taken = components.map { it.getAttribute("android:name") }.filter { it == REPORT_ACTIVITY || it == REPORT_LAUNCHER }
     if (taken.isNotEmpty()) throw PatchException("Components already declared: ${taken.joinToString()}")
-    val mapsActivity = application.directChildren("activity").singleOrNull { it.getAttribute("android:name") == MAIN_ACTIVITY_NAME }
-        ?: throw PatchException("Expected one $MAIN_ACTIVITY_NAME")
+    val mapsActivity = mapsActivity(manifest)
     val launchMode = mapsActivity.getAttribute("android:launchMode")
     val configChanges = mapsActivity.getAttribute("android:configChanges")
     if (launchMode.isEmpty() || configChanges.isEmpty()) {
@@ -309,7 +306,7 @@ private fun addReportActivity(document: Document, manifest: Element, reportLabel
             setAttribute("android:name", REPORT_ACTIVITY)
             setAttribute("android:process", REPORT_PROCESS)
             setAttribute("android:exported", "false")
-            setAttribute("android:taskAffinity", "$PATCHED_PACKAGE_NAME.report")
+            setAttribute("android:taskAffinity", "$APP_PACKAGE_NAME.report")
             setAttribute("android:launchMode", launchMode)
             setAttribute("android:configChanges", configChanges)
             setAttribute("android:label", reportLabel)
@@ -353,18 +350,15 @@ private fun addReportActivity(document: Document, manifest: Element, reportLabel
     )
 }
 
+private fun mapsActivity(manifest: Element): Element =
+    manifest.directChildren("application").single().directChildren("activity")
+        .singleOrNull { it.getAttribute("android:name") == MAIN_ACTIVITY_NAME }
+        ?: throw PatchException("Expected one $MAIN_ACTIVITY_NAME")
+
 private fun requireAutomotiveInput(manifest: Element): Element {
     val usesSdk = manifest.directChildren("uses-sdk").singleOrNull()
         ?: throw PatchException("Expected one uses-sdk element in the AAOS Maps manifest")
-    val minSdk = usesSdk.getAttribute("android:minSdkVersion")
-    if (minSdk !in INPUT_MIN_SDKS) {
-        throw PatchException("Expected the AAOS Maps build with minSdk ${INPUT_MIN_SDKS.joinToString(" or ")}, found '$minSdk'")
-    }
-    InputApk.reset(minSdk.toInt())
-    logger.info(
-        if (InputApk.isApi29) "Input is an AAOS Maps build for Android 10 (minSdk 29): API 30 rewrites off, optional hooks lenient"
-        else "Input is an AAOS Maps build with minSdk 30 (120003.E path)",
-    )
+    requireMapsBuild(usesSdk.getAttribute("android:minSdkVersion"), manifest.getAttribute("android:versionCode"))
 
     val application = manifest.directChildren("application").singleOrNull()
         ?: throw PatchException("Expected one application element")
@@ -407,7 +401,7 @@ private fun moveToRenamedMainProcess(node: Node): Int {
     if (node is Element) {
         val process = node.getAttribute("android:process")
         if (process == ORIGINAL_PACKAGE_NAME || process.startsWith("$ORIGINAL_PACKAGE_NAME:")) {
-            node.setAttribute("android:process", PATCHED_PACKAGE_NAME + process.removePrefix(ORIGINAL_PACKAGE_NAME))
+            node.setAttribute("android:process", APP_PACKAGE_NAME + process.removePrefix(ORIGINAL_PACKAGE_NAME))
             moved++
         }
     }
@@ -456,10 +450,10 @@ private fun collectAppOwnedPermissionRenames(document: Document): Map<String, St
 
             renames[name] = when {
                 name.startsWith("$ORIGINAL_PACKAGE_NAME.") ->
-                    name.replaceFirst(ORIGINAL_PACKAGE_NAME, PATCHED_PACKAGE_NAME)
+                    name.replaceFirst(ORIGINAL_PACKAGE_NAME, APP_PACKAGE_NAME)
 
-                name.startsWith('.') -> "$PATCHED_PACKAGE_NAME$name"
-                else -> "${PATCHED_PACKAGE_NAME}_$name"
+                name.startsWith('.') -> "$APP_PACKAGE_NAME$name"
+                else -> "${APP_PACKAGE_NAME}_$name"
             }
         }
     }
@@ -551,7 +545,7 @@ private fun validateAppOwnedPermissionRenames(
 }
 
 private fun String.replaceOriginalPackage() =
-    replace(ORIGINAL_PACKAGE_NAME, PATCHED_PACKAGE_NAME)
+    replace(ORIGINAL_PACKAGE_NAME, APP_PACKAGE_NAME)
 
 private val manifestPermissionDeclarationTags = setOf(
     "permission",
@@ -581,11 +575,12 @@ private val manifestRouteReplacements = mapOf(
 private fun String.rewriteManifestRoute() =
     manifestRouteReplacements[this] ?: this
 
-// MicroG-RE, and the two apps of the report's setup list (ReportBuilder.OTHER_PACKAGES) that Maps does
-// not declare itself, so that Android 11+ shows them to this app: phone Patched Maps and the prior-art
-// AAOS build.
+// Morphe MicroG, and the apps of the report's setup list (ReportBuilder.OTHER_PACKAGES) that Maps does not
+// declare itself, so that Android 11+ shows them to this app: MicroG-RE 7 (also for the "needs the new MicroG"
+// dialog), phone Patched Maps and the prior-art AAOS build.
 private val queryPackages = listOf(
     GMS_CORE_PACKAGE_NAME,
+    OTHER_GMS_CORE_PACKAGE_NAME,
     "app.morphe.android.apps.maps",
     "com.google.android.apps.maps.automotive",
 )
@@ -630,6 +625,10 @@ private fun ensureInstallPermission(document: Document, manifest: Element) {
     logger.info("Declared $INSTALL_PERMISSION for the in-app update")
 }
 
+// Which MicroG a patched app uses. The name is the same for every MicroG: Morphe MicroG 8.0 reads it to tell which
+// apps still need MicroG-RE 7 before it offers to uninstall that one.
+private const val USED_GMS_CORE_METADATA = "app.revanced.MICROG_PACKAGE_NAME"
+
 private fun ensureSpoofMetadata(document: Document) {
     val application = document.getElementsByTagName("application").item(0) as Element
 
@@ -645,7 +644,7 @@ private fun ensureSpoofMetadata(document: Document) {
     )
     application.setMetadata(
         document,
-        "$GMS_CORE_VENDOR_GROUP.MICROG_PACKAGE_NAME",
+        USED_GMS_CORE_METADATA,
         GMS_CORE_PACKAGE_NAME,
     )
     application.setMetadata(
@@ -702,12 +701,12 @@ private val exactGmsRouteReplacements = mapOf(
 private fun transformString(value: String): String? {
     val transformed = exactStringReplacements[value]
         ?: exactGmsRouteReplacements[value]
-        ?: value.toRevancedContentUriRoute()
+        ?: value.toMicroGContentUriRoute()
 
     return transformed.takeIf { it != value }
 }
 
-private fun String.toRevancedContentUriRoute(): String = when {
+private fun String.toMicroGContentUriRoute(): String = when {
     startsWith("content://com.google.android.gms.phenotype") ->
         replace("content://com.google.android.gms.phenotype", "content://$GMS_CORE_PACKAGE_NAME.phenotype")
 
@@ -772,7 +771,7 @@ private fun BytecodePatchContext.rewriteGmsCoreStrings() {
 }
 
 private fun BytecodePatchContext.patchLocationServiceAction() {
-    // 120003.E has the same two const-string/return-object action getters as phone Maps.
+    // Two const-string/return-object action getters.
     val methods = getAllClassesWithStrings()
         .filterNot { it.type.startsWith("Lapp/morphe/extension/") }
         .flatMap { mutableClassDefBy(it).methods }
@@ -845,8 +844,7 @@ private fun Instruction.methodReferenceOrNull() = getReference<MethodReference>(
 internal fun BytecodePatchContext.uniqueMapsHook(
     fingerprint: Fingerprint,
     label: String,
-    required: Boolean = true,
-): MutableMethod? {
+): MutableMethod {
     var found: Method? = null
     classDefForEach { classDef ->
         if (!classDef.type.startsWith("Lapp/morphe/extension/")) {
@@ -865,11 +863,7 @@ internal fun BytecodePatchContext.uniqueMapsHook(
         }
     }
     fingerprint.clearMatch()
-    val method = found ?: run {
-        if (required) throw PatchException("Failed to match $label")
-        logger.info("Optional $label not found; skipping this hook")
-        return null
-    }
+    val method = found ?: throw PatchException("Failed to match $label")
     logger.info("Resolved $label: $method")
     return mutableClassDefBy(method.definingClass).methods.single {
         it.name == method.name && it.returnType == method.returnType &&
@@ -937,22 +931,23 @@ internal fun BytecodePatchContext.findHierarchyHook(
 }
 
 private fun BytecodePatchContext.patchAvailabilityChecks() {
-    uniqueMapsHook(serviceCheckFingerprint, "legacy Play services check", required = false)
-        ?.addInstruction(0, "return-void")
+    uniqueMapsHook(serviceCheckFingerprint, "legacy Play services check")
+        .addInstruction(0, "return-void")
 
     // AAOS has no GoogleApiClient. The class that posts the availability notification
     // (GoogleApiAvailability) owns or inherits the (Context, int) availability check.
     val notification = uniqueMapsHook(
         playServicesAvailabilityNotificationFingerprint, "Google Play services availability notification",
-    )!!
+    )
     val parameters = listOf("Landroid/content/Context;", "I")
     val method = findHierarchyHook(notification.definingClass, "Google Play services availability") {
         it.returnType == "I" && it.parameterTypes.map { type -> type.toString() } == parameters
     }
-    // R8 inlined GooglePlayServicesUtilLight into this method on 120003.E, so there is no
-    // integer delegate to prove it. Require the provider manifest-version read and the
-    // provider package lookup instead of accepting a signature-only match.
-    val instructions = method.implementation!!.instructions
+    // The method asks one delegate. Require the provider manifest-version read and the provider package
+    // lookup there instead of accepting a signature-only match. ProviderInstaller asks the delegate too,
+    // so that one also reports success.
+    val delegate = availabilityDelegate(method, parameters)
+    val instructions = delegate.implementation!!.instructions
     val versionReads = instructions.count { stringReferenceOf(it)?.string == GMS_VERSION_METADATA }
     val packageLookups = instructions.count {
         it.methodReferenceOrNull()?.let { reference ->
@@ -961,28 +956,37 @@ private fun BytecodePatchContext.patchAvailabilityChecks() {
                 reference.parameterTypes.map { type -> type.toString() } == listOf("Ljava/lang/String;", "I")
         } == true
     }
-    if (InputApk.isApi29 && method.implementation!!.registerCount >= 1 &&
-        (versionReads != 1 || packageLookups < 1)
-    ) {
-        // Older builds may not have GooglePlayServicesUtilLight inlined here; the (Context, int)I check of the
-        // class that posts the availability notification is still the one to answer SUCCESS (0).
-        logger.warning(
-            "API 29 input: availability check $method has version reads=$versionReads, " +
-                "package lookups=$packageLookups (not inlined); patching it anyway",
-        )
-    } else if (versionReads != 1 || packageLookups < 1 || method.implementation!!.registerCount < 1) {
+    val checks = listOf(method, delegate)
+    if (versionReads != 1 || packageLookups < 1 || checks.any { it.implementation!!.registerCount < 1 }) {
         throw PatchException(
-            "Unexpected availability check: $method; version reads=$versionReads, package lookups=$packageLookups",
+            "Unexpected availability check: ${checks.last()}; version reads=$versionReads, package lookups=$packageLookups",
         )
     }
 
-    method.addInstructions(
-        0,
-        """
-            const/4 v0, 0x0
-            return v0
-        """.trimIndent(),
-    )
+    checks.forEach { check ->
+        check.addInstructions(
+            0,
+            """
+                const/4 v0, 0x0
+                return v0
+            """.trimIndent(),
+        )
+    }
+}
+
+// The one static method with the same [parameters] and an int result that the availability check calls.
+private fun BytecodePatchContext.availabilityDelegate(check: Method, parameters: List<String>): MutableMethod {
+    val delegates = check.implementation!!.instructions
+        .filter { it.opcode == Opcode.INVOKE_STATIC }
+        .mapNotNull { it.methodReferenceOrNull() }
+        .filter { it.returnType == "I" && it.parameterTypes.map { type -> type.toString() } == parameters }
+        .distinct()
+    val delegate = delegates.singleOrNull()
+        ?: throw PatchException("Expected one availability delegate in $check, found ${delegates.joinToString()}")
+    logger.info("Resolved Google Play services availability delegate: $delegate")
+    return mutableClassDefBy(delegate.definingClass).methods.single {
+        it.name == delegate.name && it.returnType == delegate.returnType && it.parameterTypes == delegate.parameterTypes
+    }
 }
 
 private val patchesReleaseVersionFingerprint = Fingerprint(
@@ -1130,10 +1134,7 @@ private fun BytecodePatchContext.injectNavigationTtsWarmup() {
         .filterNot { it.type.startsWith("Lapp/morphe/extension/") }
         .flatMap { classDef -> classDef.methods.filter { it.createsTtsClientFor(TTS_ENGINE_PACKAGE) } }
         .toList()
-    if (clients.isEmpty()) {
-        logger.info("Optional navigation TTS warm-up skipped: Maps creates no TextToSpeech client for $TTS_ENGINE_PACKAGE")
-        return
-    }
+    if (clients.isEmpty()) throw PatchException("Maps creates no TextToSpeech client for $TTS_ENGINE_PACKAGE")
     logger.info("Maps TextToSpeech clients for $TTS_ENGINE_PACKAGE: ${clients.joinToString()}")
 
     val method = findHierarchyHook(MAIN_CLASS, "Maps activity onCreate") {
@@ -1193,7 +1194,7 @@ private fun BytecodePatchContext.applyUiDensity() {
 // versions not checked), so Maps' own texts kept the system's language. The chosen language is added to the
 // configuration right after the helper returns it. Required: the language row would otherwise change only this app's
 // own texts. The checks fail the patch when the wrapper, its two builds, their contexts or the helper's callers differ
-// from what was inspected in 26.10.120003.E.
+// from what was inspected.
 private val carContextDumpFingerprint = Fingerprint(
     returnType = "V",
     parameters = listOf("Ljava/lang/String;", "Ljava/io/PrintWriter;"),
@@ -1210,7 +1211,7 @@ private fun Instruction.createsConfigurationContext(): Boolean {
 
 private fun BytecodePatchContext.applyLanguageToCarContext() {
     requireExtensionMethod(LANGUAGE_CLASS, "carConfiguration", listOf(CONFIGURATION), "V")
-    val dump = uniqueMapsHook(carContextDumpFingerprint, "Maps' car UI context dump")!!
+    val dump = uniqueMapsHook(carContextDumpFingerprint, "Maps' car UI context dump")
     val wrapper = mutableClassDefBy(dump.definingClass)
     if (wrapper.superclass != "Landroid/content/ContextWrapper;") {
         throw PatchException("Maps' car UI context ${wrapper.type} is not a ContextWrapper")
@@ -1248,7 +1249,7 @@ private fun BytecodePatchContext.applyLanguageToCarContext() {
         }
         Site(method, call + 1, register, instructions[call].methodReferenceOrNull().toString())
     }
-    // Inspected in 26.10.120003.E: the constructor and the configuration-change method (Configuration)V, one helper.
+    // Inspected: the constructor and the configuration-change method (Configuration)V, one helper.
     val constructors = sites.count { it.method.name == "<init>" }
     val changes = sites.count {
         it.method.name != "<init>" && it.method.returnType == "V" &&

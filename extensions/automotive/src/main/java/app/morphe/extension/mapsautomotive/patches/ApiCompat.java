@@ -30,6 +30,7 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.os.ext.SdkExtensions;
 import android.util.CloseGuard;
+import android.util.SparseIntArray;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.View;
@@ -48,11 +49,12 @@ import java.util.Set;
 /**
  * Android 10 fallbacks for API 30 framework members.
  * <p>
- * R8 compiled Maps Automotive for minSdk 30 and removed the SDK_INT checks in front of these
- * calls. The patch redirects R8's API outline methods here: each method has the framework
+ * R8 compiled Maps Automotive for minSdk 32 and removed the SDK_INT checks in front of these
+ * calls. The patch redirects the calls in Maps' own code here: each method has the framework
  * member's parameters (receiver first) and return type, calls the member itself on API 30+,
  * and below that uses an Android 10 equivalent, a documented no-op or an empty result.
  * Members whose types do not exist on API 29 are handled at their call sites instead.
+ * {@link Android12Compat} has the members of API 31 and 32.
  */
 @SuppressWarnings({"deprecation", "unused"})
 public final class ApiCompat {
@@ -72,6 +74,7 @@ public final class ApiCompat {
 
     private static volatile Boolean carApi;
     private static final Set<String> loggedCarCallers = new HashSet<>();
+    private static volatile boolean carPowerLogged;
 
     private ApiCompat() {
     }
@@ -123,28 +126,52 @@ public final class ApiCompat {
 
     // android.car exists on Android Automotive OS only; DiLink 3 is Android 10 without it.
 
+    // ECARX's car layer (Geely and Lynk & Co head units): its CarPropertyManager asks this interface before property
+    // reads. The report says whether the head unit has it.
+    static final String ECARX_CAR_LAYER = "com.ecarx.xui.adaptapi.car.IProperWrapper";
+    private static final String NO_CAR_API = "android.car is not available or lacks Car.createCar(Context)";
+
     /**
      * Whether Car.createCar can run. The patch sends Maps' Car.createCar calls through ApiCompat.createCar
      * methods that it generates with the same parameters. They call this first and, without android.car,
      * return null, which Car.createCar also returns when no car service is reachable, instead of throwing
      * NoClassDefFoundError. Each calling Maps method is logged once. An android.car without
-     * Car.createCar(Context), the method Maps' car setup needs (Android 9 head units such as issue #11's),
-     * counts as none: Maps crashed there with NoSuchMethodError.
+     * Car.createCar(Context), the method Maps' car setup needs, counts as none: Maps would crash there with
+     * NoSuchMethodError.
      */
     public static boolean canCreateCar() {
-        Boolean available = carApi;
-        if (available == null) {
-            try {
-                Class<?> car = Class.forName("android.car.Car", false, ApiCompat.class.getClassLoader());
-                car.getMethod("createCar", Context.class);
-                available = true;
-            } catch (ClassNotFoundException | NoSuchMethodException | SecurityException | LinkageError error) {
-                available = false;
-            }
-            carApi = available;
-        }
+        boolean available = carApiAvailable();
         if (!available) logCarCaller();
         return available;
+    }
+
+    /** canCreateCar's answer without logging a caller (the report reads it too). */
+    static boolean carApiAvailable() {
+        Boolean available = carApi;
+        if (available == null) {
+            available = hasCreateCar(ApiCompat.class.getClassLoader());
+            carApi = available;
+        }
+        return available;
+    }
+
+    private static boolean hasCreateCar(ClassLoader loader) {
+        try {
+            Class.forName("android.car.Car", false, loader).getMethod("createCar", Context.class);
+            return true;
+        } catch (ClassNotFoundException | NoSuchMethodException | SecurityException | LinkageError error) {
+            return false;
+        }
+    }
+
+    /** Whether the class loads, without initializing it. */
+    static boolean loads(ClassLoader loader, String className) {
+        try {
+            Class.forName(className, false, loader);
+            return true;
+        } catch (ClassNotFoundException | LinkageError | RuntimeException error) {
+            return false;
+        }
     }
 
     private static void logCarCaller() {
@@ -154,8 +181,21 @@ public final class ApiCompat {
         synchronized (loggedCarCallers) {
             if (loggedCarCallers.size() >= 50 || !loggedCarCallers.add(caller)) return;
         }
-        ReportLog.w(TAG, "android.car is not available or lacks Car.createCar(Context): Car.createCar returns null for "
-                + caller);
+        ReportLog.w(TAG, NO_CAR_API + ": Car.createCar returns null for " + caller);
+    }
+
+    /**
+     * Whether Maps may ask android.car for the car's power manager: from Android 12, as Maps 26.10 checked itself. Before,
+     * the car keeps it for its own apps, and asking throws SecurityException. The patch sends Maps' calls through a
+     * generated ApiCompat.getCarPowerManager, which asks this first and otherwise returns null. Logged once.
+     */
+    public static boolean canAskCarPower() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return true;
+        if (!carPowerLogged) {
+            carPowerLogged = true;
+            ReportLog.i(TAG, "Maps runs without the car's power manager, which is for Android 12 and later");
+        }
+        return false;
     }
 
     // Android Automotive runs apps in a user of their own; DiLink runs them as user 0.
@@ -349,6 +389,9 @@ public final class ApiCompat {
      * The origin is 0,0; the window's position is not public before API 30.
      */
     public static Rect getCurrentWindowBounds(WindowManager windowManager) {
+        // The screen on the instrument cluster: Android does not know its window.
+        Rect hosted = ClusterMap.bounds(windowManager);
+        if (hosted != null) return hosted;
         if (atLeastR()) return windowManager.getCurrentWindowMetrics().getBounds();
         Display display = windowManager.getDefaultDisplay();
         Point real = new Point();
@@ -356,14 +399,26 @@ public final class ApiCompat {
         Rect app = new Rect();
         display.getRectSize(app);
         int width = app.width() > 0 && app.width() < real.x ? app.width() : real.x;
-        // The size Maps last measured, for WindowRefreshPatch's check.
+        // The size Maps last measured, for WindowRefreshPatch's check: per display, since another Maps screen (the
+        // floating window's card) measures its own display in the same process.
         lastWindowBoundsWidth = width;
         lastWindowBoundsHeight = real.y;
+        synchronized (lastWidths) {
+            lastWidths.put(display.getDisplayId(), width);
+        }
         return new Rect(0, 0, width, real.y);
     }
 
-    /** The last bounds below API 30, for WindowRefreshPatch; 0 before the first call. */
+    /** The last bounds below API 30 on any display, for the report; 0 before the first call. */
     static volatile int lastWindowBoundsWidth, lastWindowBoundsHeight;
+    private static final SparseIntArray lastWidths = new SparseIntArray();
+
+    /** The width Maps last measured for a window on [displayId] below API 30; 0 before the first. */
+    static int lastWindowBoundsWidth(int displayId) {
+        synchronized (lastWidths) {
+            return lastWidths.get(displayId, 0);
+        }
+    }
 
     /**
      * Window insets animation callbacks exist from API 30. R8 removed WindowInsetsAnimationCompat's
@@ -371,6 +426,14 @@ public final class ApiCompat {
      * insets still arrive through OnApplyWindowInsetsListener, without animation callbacks.
      */
     public static boolean hasWindowInsetsAnimations() {
+        return atLeastR();
+    }
+
+    /**
+     * ResourcesLoader exists from API 30. Below that, the account menu keeps the theme in the app instead of one that
+     * the car maker supplies.
+     */
+    public static boolean hasResourcesLoader() {
         return atLeastR();
     }
 
