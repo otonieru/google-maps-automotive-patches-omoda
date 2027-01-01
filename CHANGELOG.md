@@ -6,6 +6,10 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+### Features
+
+* **Offline map downloads:** the log in Report Maps now also covers the steps before any file: whether Maps asked Google which files the area needs, what Google answered (the name of the error and its message, or the status), whether Maps accepted the answer, whether your Google account was found, and whether Maps' offline store is damaged.
+
 # [1.1.9](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.8...v1.1.9) (2027-01-01)
 
 ### Features
