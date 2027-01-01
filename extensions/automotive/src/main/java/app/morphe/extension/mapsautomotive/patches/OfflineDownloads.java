@@ -35,12 +35,18 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Offline map downloads that stay at 0% (patch "Offline map downloads", fork addition). Two switches in the report
- * screen, both off by default:
+ * screen and a choice, all off by default:
  * <p>
  * <b>Engine.</b> Maps fetches the files of an offline area through Cronet, which it takes from Play services, here
  * MicroG-RE, whose Cronet is much older than the one Maps was built for. With the switch on, only the file downloader gets
  * the Java engine that is inside Maps (JavaCronetProvider, on HttpURLConnection). Its HTTPS connections use the head
  * unit's own TLS, because Maps' default one asks Play services again. Everything else in Maps keeps its engine.
+ * <p>
+ * <b>Identity.</b> Before any file, Maps asks Google which files an area needs. Like all its requests, that one names the
+ * app's package and certificate, here those of the patched app. With the choice on "Car version" or "Phone version", this
+ * one request names Google's own Maps instead: the package, and the certificate of Maps for cars (this APK's own, before it
+ * was patched) or of Maps for phones (the one MicroG-RE signs in with). Idea from RestoreMapDataPatch in
+ * bearinmindcat/morphe-patches. Every other request stays as it is.
  * <p>
  * <b>Log.</b> How Maps asks Google which files an area needs, what Google answers, and what Maps does with each file, in files/morphe_offline/log.txt (at most 64 KiB, this app's private
  * storage) and in logcat (tag MorpheOffline). It has no addresses but the server's name, and no place names: files are
@@ -59,7 +65,14 @@ public final class OfflineDownloads {
     private static final String PLATFORM_TLS = "AndroidOpenSSL";
     static final char INFO = 'I', GOOD = 'G', BAD = 'E';
 
+    private static final String GOOGLE_PACKAGE = "com.google.android.apps.maps";
+    /** SHA-1 of the signing certificates, as Maps writes it: upper case, without separators. */
+    private static final String CAR_CERTIFICATE = "58E1C4133F7441EC3D2C270270A14802DA47BA0E",
+            PHONE_CERTIFICATE = "38918A453D07199354F8B19AF05EC6562CED5788";
+
     private static volatile Boolean engineOn, logOn;
+    /** The certificate the list request names, "" for the app's own; null before it is read. */
+    private static volatile String certificate;
     private static final Object lock = new Object(), fileLock = new Object();
     // Guarded by lock.
     private static final Map<String, Integer> numbers = new LinkedHashMap<String, Integer>(64, 0.75f, true) {
@@ -69,10 +82,13 @@ public final class OfflineDownloads {
         }
     };
     private static final Map<Object, Integer> requests = new WeakHashMap<>();
+    private static final Map<Object, Boolean> listRequests = new WeakHashMap<>();
     private static int lastNumber;
     private static long lastCheck, lastBroken;
     private static ExecutorService writer;
     private static SSLSocketFactory platformTls;
+    /** Whether this thread puts the headers on the request for the list. */
+    private static final ThreadLocal<Boolean> sendingList = new ThreadLocal<>();
     /** The file whose request this thread builds. */
     private static final ThreadLocal<Integer> asking = new ThreadLocal<>();
     /** Why the download this thread reports ended, until Maps hands the result on. */
@@ -104,6 +120,67 @@ public final class OfflineDownloads {
         Boolean on = logOn;
         if (on == null) logOn = on = SafeMode.on(SafeMode.OFFLINE_LOG);
         return on;
+    }
+
+    private static String certificate() {
+        String chosen = certificate;
+        if (chosen == null) {
+            certificate = chosen = SafeMode.on(SafeMode.OFFLINE_AS_CAR) ? CAR_CERTIFICATE
+                    : SafeMode.on(SafeMode.OFFLINE_AS_PHONE) ? PHONE_CERTIFICATE : "";
+        }
+        return chosen;
+    }
+
+    // The identity.
+
+    /** Injection point: the object that puts the headers on one request; [list] when that is the request for the list. */
+    public static void request(Object sender, boolean list) {
+        try {
+            if (!list || certificate().isEmpty()) return;
+            synchronized (lock) {
+                listRequests.put(sender, true);
+            }
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: [sender] starts to put the headers on its request, in this thread. */
+    public static void sending(Object sender) {
+        try {
+            if (certificate().isEmpty()) return;
+            boolean list;
+            synchronized (lock) {
+                list = listRequests.containsKey(sender);
+            }
+            if (list) sendingList.set(true);
+            else sendingList.remove();
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the certificate a request names. */
+    public static String certificate(String own) {
+        try {
+            String chosen = certificate();
+            if (chosen.isEmpty() || sendingList.get() == null) return own;
+            add(INFO, "This request names " + (chosen.equals(CAR_CERTIFICATE) ? "Google's Maps for cars" : "Google's Maps for phones"));
+            return chosen;
+        } catch (Throwable error) {
+            lost(error);
+            return own;
+        }
+    }
+
+    /** Injection point: the package a request names. */
+    public static String packageName(String own) {
+        try {
+            return certificate().isEmpty() || sendingList.get() == null ? own : GOOGLE_PACKAGE;
+        } catch (Throwable error) {
+            lost(error);
+            return own;
+        }
     }
 
     // The engine.

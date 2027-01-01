@@ -53,12 +53,13 @@ public final class SafeMode {
             BUILDINGS_3D = "buildings_3d", CLUSTER_SATELLITE = "cluster_satellite",
             SEND_TO_CAR = "send_to_car", TTS_WARMUP = "tts_warmup", WINDOW_REFRESH = "window_refresh",
             SETTINGS_ROWS = "settings_rows", CARD_ROOM = "card_room", LOW_MEMORY = "low_memory",
-            OFFLINE_ENGINE = "offline_engine", OFFLINE_LOG = "offline_log";
+            OFFLINE_ENGINE = "offline_engine", OFFLINE_LOG = "offline_log",
+            OFFLINE_AS_CAR = "offline_as_car", OFFLINE_AS_PHONE = "offline_as_phone";
     /** Every switchable feature, in the report screen's order. */
     static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D,
-            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY, OFFLINE_ENGINE, OFFLINE_LOG};
+            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY, OFFLINE_ENGINE, OFFLINE_LOG, OFFLINE_AS_CAR, OFFLINE_AS_PHONE};
     /** Switches that are off until the user turns them on ({@link OfflineDownloads}), shown apart from the others. */
-    static final List<String> OPT_IN = Arrays.asList(OFFLINE_ENGINE, OFFLINE_LOG);
+    static final List<String> OPT_IN = Arrays.asList(OFFLINE_ENGINE, OFFLINE_LOG, OFFLINE_AS_CAR, OFFLINE_AS_PHONE);
     /** In the core patch; the others are in the APK only when their own patch was included. */
     private static final List<String> CORE = Arrays.asList(UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE,
             TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS);

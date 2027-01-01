@@ -378,6 +378,17 @@ public final class ReportPatch {
     private static void addOffline(Activity host, ReportLook look, ReportLook.Page page, LinearLayout content, boolean indo) {
         if (!SafeMode.included(SafeMode.OFFLINE_ENGINE)) return;
         LinearLayout group = look.group(content, indo ? "Peta offline" : "Offline maps");
+        // Drop-downs first, then switches, as in MyLauncher.
+        String title = indo ? "Kenalkan diri sebagai" : "Identify as";
+        int current = chosen(SafeMode.OFFLINE_AS_CAR) ? 1 : chosen(SafeMode.OFFLINE_AS_PHONE) ? 2 : 0;
+        look.addRow(group, title, indo ? "Aplikasi yang disebut Maps saat meminta daftar file peta offline ke Google. Lainnya tidak berubah"
+                : "The app Maps names when it asks Google for the offline map\u2019s files. Nothing else changes", null,
+                look.choice(title, indo ? new String[]{"Aplikasi ini", "Maps versi mobil", "Maps versi HP"}
+                        : new String[]{"This app", "Car version", "Phone version"}, current, indo ? "Batal" : "Cancel", which -> {
+                    pendingSwitches.put(SafeMode.OFFLINE_AS_CAR, which == 1);
+                    pendingSwitches.put(SafeMode.OFFLINE_AS_PHONE, which == 2);
+                    refreshScreen();
+                }));
         addSwitch(host, look, page, group, SafeMode.OFFLINE_ENGINE, indo
                 ? "Hanya untuk peta offline, sebagai ganti mesin microG. Coba ini kalau unduhan tetap 0%"
                 : "For offline maps only, instead of microG\u2019s. Try it if a download stays at 0%", indo);
