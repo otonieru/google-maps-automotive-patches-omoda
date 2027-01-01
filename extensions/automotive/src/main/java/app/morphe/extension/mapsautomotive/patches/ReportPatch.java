@@ -30,7 +30,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -89,6 +88,10 @@ public final class ReportPatch {
     private static WeakReference<Activity> screenHost;
     /** Switches changed on the screen and not yet applied, so a refresh keeps them. */
     private static final Map<String, Boolean> pendingSwitches = new HashMap<>();
+    /** The open screen's look and its two pages; the log's is null while it is closed. Main thread. */
+    private static ReportLook look;
+    private static ReportLook.Page page, logPage;
+    private static final long LOG_REFRESH_MS = 3000;
 
     private ReportPatch() {
     }
@@ -224,16 +227,17 @@ public final class ReportPatch {
     /** From ReportActivity: builds the screen on it and returns its refresh. */
     static Runnable attachScreen(Activity host) {
         boolean indo = UiDensityPatch.isIndonesian(host);
-        Views views = new Views(host);
-        LinearLayout content = views.vertical();
-        content.setPadding(0, views.px(8), 0, views.px(24));
-        ScrollView root = new ScrollView(host);
-        root.addView(content);
-        host.setContentView(root);
+        ReportLook shown = new ReportLook(host);
+        ReportLook.Page features = shown.new Page(indo ? "Fitur Maps" : "Maps features", versions(host, indo),
+                indo ? "Kembali" : "Back", host::finish);
+        shown.show(features);
+        look = shown;
+        page = features;
+        logPage = null;
         pendingSwitches.clear();
         Runnable[] refresh = new Runnable[1];
         refresh[0] = () -> {
-            if (!host.isFinishing() && !host.isDestroyed()) fillScreen(host, views, content, indo, refresh[0]);
+            if (!host.isFinishing() && !host.isDestroyed()) fillScreen(host, shown, features, indo, refresh[0]);
         };
         screenRefresh = refresh[0];
         screenHost = new WeakReference<>(host);
@@ -244,6 +248,22 @@ public final class ReportPatch {
             host.runOnUiThread(refresh[0]);
         });
         return refresh[0];
+    }
+
+    /** From ReportActivity: the screen [host] comes to the front or leaves it. */
+    static void screenShown(Activity host, boolean shown) {
+        if (look == null || screenHost == null || screenHost.get() != host) return;
+        if (shown) look.resume();
+        else look.pause();
+    }
+
+    /** From ReportActivity's back button: closes the download log. False when the features show. */
+    static boolean closeLog(Activity host) {
+        if (logPage == null || look == null || screenHost == null || screenHost.get() != host) return false;
+        logPage = null;
+        look.show(page);
+        refreshScreen();
+        return true;
     }
 
     /** The uploader's listener while the screen shows: the report ID dialog over it, if open, then the screen. */
@@ -276,122 +296,194 @@ public final class ReportPatch {
         screenRefresh = null;
         statusRefresh = null;
         pendingSwitches.clear();
+        if (look != null) look.pause();
+        look = null;
+        page = null;
+        logPage = null;
     }
 
-    // The screen: safe mode, a new report, the queued, sent, failed and expired ones, the update and GitHub rows, then
-    // the switches (the long list last).
-    private static void fillScreen(Activity host, Views views, LinearLayout content, boolean indo, Runnable refresh) {
+    // The screen: safe mode, the offline map switches, the other switches, then reports, updates and the GitHub row.
+    private static void fillScreen(Activity host, ReportLook look, ReportLook.Page page, boolean indo, Runnable refresh) {
+        LinearLayout content = page.body;
         content.removeAllViews();
         Context app = host.getApplicationContext();
         SafeMode.refresh(app);
         if (SafeMode.automatic()) {
-            TextView safeMode = views.text(17, views.accent, true);
-            safeMode.setText(indo ? "Safe mode: fitur tambahan mati" : "Safe mode: extra features are off");
-            safeMode.setPadding(views.px(24), views.px(8), views.px(24), 0);
-            content.addView(safeMode);
-            SimpleDateFormat local = localFormat(indo);
-            content.addView(views.paragraph(indo
-                    ? "Aplikasi crash 2 kali dalam 10 menit (" + local.format(new Date(SafeMode.automaticSince()))
-                    + "). Kirim laporan di bawah, lalu nyalakan lagi fiturnya di \"Fitur tambahan\""
-                    : "The app crashed twice within 10 minutes (" + local.format(new Date(SafeMode.automaticSince()))
-                    + "). Send a report below, then turn features back on under \"Extra features\"."));
-            content.addView(views.divider());
+            String since = localFormat(indo).format(new Date(SafeMode.automaticSince()));
+            look.note(content, indo ? "Safe mode: semua fitur mati, karena Maps crash 2 kali dalam 10 menit (" + since
+                    + "). Nyalakan yang mau dicoba, lalu mulai ulang Maps. Kalau crash 2 kali lagi dalam 10 menit, safe mode kembali"
+                    : "Safe mode: every feature is off, because Maps crashed twice within 10 minutes (" + since
+                    + "). Turn on the ones to try, then restart Maps. Two more crashes within 10 minutes bring safe mode back.", ReportLook.RED);
         }
+        addOffline(host, look, page, content, indo);
+        addFeatures(host, look, page, content, indo);
+        addReports(host, look, content, indo, refresh);
+        LinearLayout help = look.group(content, indo ? "Bantuan dan pembaruan" : "Help and updates");
+        look.addRow(help, UpdateCheck.getSettingsTitle(host), UpdateCheck.getSettingsSummary(host),
+                () -> UpdateCheck.show(host, null), look.more(null));
+        look.addRow(help, indo ? "Kode sumber dan laporan masalah" : "Source code and issues",
+                PROJECT_URL.replaceFirst("^https://", ""),
+                () -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), indo),
+                look.more(indo ? "Kode QR" : "QR code"));
+        showRestart(host, look, page, indo);
+    }
+
+    // The button that applies the switches, while there is something to apply (always in safe mode, which it ends).
+    private static void showRestart(Activity host, ReportLook look, ReportLook.Page page, boolean indo) {
+        page.action.removeAllViews();
+        if (!SafeMode.automatic() && !switchesChanged()) return;
+        page.action.addView(look.accentButton(indo ? "Mulai ulang Maps" : "Restart Maps to apply", () -> confirmRestart(host, indo)));
+    }
+
+    private static void confirmRestart(Activity host, boolean indo) {
+        Map<String, Boolean> chosen = new HashMap<>();
+        for (String feature : SafeMode.FEATURES) if (SafeMode.included(feature)) chosen.put(feature, chosen(feature));
+        new AlertDialog.Builder(host)
+                .setTitle(indo ? "Mulai ulang Maps?" : "Restart Maps?")
+                .setMessage(indo ? "Maps ditutup lalu dibuka lagi dengan fitur yang dipilih. Navigasi yang berjalan akan berhenti"
+                        : "Maps closes and opens again with the chosen features. Active navigation stops.")
+                .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
+                    Context app = host.getApplicationContext();
+                    if (SafeMode.apply(app, chosen)) {
+                        pendingSwitches.clear();
+                        SafeMode.restartMaps(host);
+                        // After Maps has ended, so its last line cannot bring the log back.
+                        if (!Boolean.TRUE.equals(chosen.get(SafeMode.OFFLINE_LOG))) Utils.runOnBackgroundThread(() -> OfflineDownloads.delete(app));
+                    } else {
+                        message(host, indo ? "Pengaturan tidak tersimpan, coba lagi" : "The switches could not be saved. Try again.");
+                    }
+                })
+                .setNegativeButton(indo ? "Batal" : "Cancel", null)
+                .show();
+    }
+
+    /** What a switch shows: the change not yet applied, else what is stored. In safe mode every feature is off. */
+    private static boolean chosen(String feature) {
+        Boolean pending = pendingSwitches.get(feature);
+        return pending != null ? pending : !SafeMode.automatic() && SafeMode.switchOn(feature);
+    }
+
+    private static void addSwitch(Activity host, ReportLook look, ReportLook.Page page, LinearLayout group, String feature,
+            String line, boolean indo) {
+        String name = featureName(feature, indo);
+        ReportLook.Toggle toggle = look.new Toggle(chosen(feature), name);
+        toggle.onChange(() -> {
+            pendingSwitches.put(feature, toggle.isOn());
+            showRestart(host, look, page, indo);
+        });
+        look.addRow(group, name, line, toggle::flip, toggle);
+    }
+
+    // The two switches for offline maps that stay at 0% and the log's row (OfflineDownloads).
+    private static void addOffline(Activity host, ReportLook look, ReportLook.Page page, LinearLayout content, boolean indo) {
+        if (!SafeMode.included(SafeMode.OFFLINE_ENGINE)) return;
+        LinearLayout group = look.group(content, indo ? "Peta offline" : "Offline maps");
+        addSwitch(host, look, page, group, SafeMode.OFFLINE_ENGINE, indo
+                ? "Hanya untuk peta offline, sebagai ganti mesin microG. Coba ini kalau unduhan tetap 0%"
+                : "For offline maps only, instead of microG\u2019s. Try it if a download stays at 0%", indo);
+        addSwitch(host, look, page, group, SafeMode.OFFLINE_LOG, indo
+                ? "Menyimpan catatan singkat di mobil ini. Kalau dimatikan, catatannya dihapus"
+                : "Keeps a short log in this car. Turning it off deletes the log", indo);
+        look.addRow(group, indo ? "Catatan unduhan offline" : "Offline download log",
+                indo ? "Apa yang terjadi pada setiap file" : "What happened to each file", () -> openLog(host, indo), look.more(null));
+    }
+
+    private static void openLog(Activity host, boolean indo) {
+        ReportLook shown = look;
+        if (shown == null) return;
+        ReportLook.Page log = shown.new Page(indo ? "Catatan unduhan offline" : "Offline download log",
+                indo ? "Tanpa nama tempat dan akun. Yang terbaru di atas" : "No place names, no account. Newest first",
+                indo ? "Kembali" : "Back", () -> closeLog(host));
+        Context app = host.getApplicationContext();
+        log.action.addView(shown.button(indo ? "Hapus" : "Clear", () -> Utils.runOnBackgroundThread(() -> {
+            OfflineDownloads.delete(app);
+            host.runOnUiThread(() -> fillLog(shown, log, new ArrayList<>(), indo));
+        })));
+        logPage = log;
+        shown.show(log);
+        followLog(host, shown, log, indo);
+    }
+
+    // Reads the log again every few seconds while it shows, and stops with the page or the screen.
+    private static void followLog(Activity host, ReportLook shown, ReportLook.Page log, boolean indo) {
+        if (logPage != log || host.isFinishing() || host.isDestroyed()) return;
+        Runnable again = () -> followLog(host, shown, log, indo);
+        if (!host.hasWindowFocus() && log.body.getChildCount() > 0) {
+            log.view.postDelayed(again, LOG_REFRESH_MS);
+            return;
+        }
+        Context app = host.getApplicationContext();
+        Utils.runOnBackgroundThread(() -> {
+            List<OfflineDownloads.Line> lines = OfflineDownloads.lines(app);
+            host.runOnUiThread(() -> {
+                if (logPage != log) return;
+                fillLog(shown, log, lines, indo);
+                log.view.postDelayed(again, LOG_REFRESH_MS);
+            });
+        });
+    }
+
+    private static void fillLog(ReportLook shown, ReportLook.Page log, List<OfflineDownloads.Line> lines, boolean indo) {
+        // Unchanged: the lines stay, and so does the place scrolled to.
+        long last = lines.isEmpty() ? 0 : lines.get(lines.size() - 1).at;
+        String state = lines.size() + " " + last;
+        if (state.equals(log.body.getTag())) return;
+        log.body.setTag(state);
+        log.body.removeAllViews();
+        if (lines.isEmpty()) {
+            shown.note(log.body, SafeMode.switchOn(SafeMode.OFFLINE_LOG)
+                    ? (indo ? "Belum ada catatan. Mulai unduh peta offline di Maps, lalu buka lagi halaman ini"
+                    : "Nothing yet. Start an offline map download in Maps, then come back here.")
+                    : (indo ? "Nyalakan \"Catat unduhan offline\", mulai ulang Maps, lalu unduh peta offline"
+                    : "Turn on \u201cRecord offline downloads\u201d, restart Maps, then download an offline map."), ReportLook.DIM);
+            return;
+        }
+        LinearLayout group = shown.group(log.body, null);
+        SimpleDateFormat time = new SimpleDateFormat("HH.mm.ss", Locale.US);
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            OfflineDownloads.Line line = lines.get(i);
+            LinearLayout row = shown.row();
+            row.setGravity(Gravity.TOP);
+            row.setPadding(shown.px(20), shown.px(13), shown.px(20), shown.px(13));
+            row.addView(shown.text(time.format(new Date(line.at)), 20, ReportLook.DIM, false),
+                    new LinearLayout.LayoutParams(shown.px(130), ViewGroup.LayoutParams.WRAP_CONTENT));
+            int color = line.kind == OfflineDownloads.BAD ? ReportLook.RED : line.kind == OfflineDownloads.GOOD ? ReportLook.GREEN : ReportLook.TEXT;
+            row.addView(shown.text(line.text, 22, color, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            shown.divide(group);
+            group.addView(row);
+        }
+    }
+
+    // A new report and the queued, sent, failed and expired ones. Without a server only old ones, if there are any.
+    private static void addReports(Activity host, ReportLook look, LinearLayout content, boolean indo, Runnable refresh) {
+        Context app = host.getApplicationContext();
         List<ReportStore.Entry> entries = ReportStore.entries(app);
-        if (!configured()) {
-            content.addView(views.paragraph(indo
-                    ? "Build ini tidak punya server laporan, jadi laporan tidak bisa dikirim. Laporkan masalah di GitHub lewat tautan di bawah"
-                    : "This build has no report server, so reports cannot be sent. Report the problem on GitHub with the link below."));
-        } else {
+        if (!configured() && entries.isEmpty()) return;
+        LinearLayout group = look.group(content, indo ? "Laporan masalah" : "Problem reports");
+        if (configured()) {
             int queued = 0;
             for (ReportStore.Entry entry : entries) if (ReportStore.QUEUED.equals(entry.state)) queued++;
             boolean full = queued >= ReportStore.MAX_QUEUED;
             boolean crash = ReportStore.pendingCrash(app) != null;
-            TextView create = views.action(indo ? "Buat laporan baru" + (crash ? " (termasuk crash baru)" : "")
-                    : "New report" + (crash ? " (with the new crash)" : ""));
-            create.setEnabled(!full);
+            LinearLayout create = look.addRow(group, indo ? "Buat laporan baru" + (crash ? " (termasuk crash baru)" : "")
+                    : "New report" + (crash ? " (with the new crash)" : ""),
+                    full ? (indo ? "Sudah ada " + ReportStore.MAX_QUEUED + " laporan menunggu kirim. Hapus dulu laporan yang menunggu"
+                            : ReportStore.MAX_QUEUED + " reports are waiting already. Delete a waiting one first.")
+                            : (indo ? "Kirim catatan aplikasi ke pengembang patch. Semua bisa dilihat dulu sebelum dikirim dan bisa dihapus kapan saja"
+                            : "Sends the app's logs to the patch developer. You see everything first and can delete it any time."),
+                    full ? null : () -> startReport(host), look.more(null));
             create.setAlpha(full ? 0.5f : 1f);
-            create.setOnClickListener(view -> startReport(host));
-            content.addView(create);
-            content.addView(views.paragraph(indo
-                    ? "Kirim catatan aplikasi ke pengembang patch. Semua bisa dilihat dulu sebelum dikirim dan bisa dihapus kapan saja"
-                    : "Sends the app's logs to the patch developer. You see everything first and can delete it any time."));
-            if (full) {
-                content.addView(views.paragraph(indo ? "Sudah ada " + ReportStore.MAX_QUEUED + " laporan menunggu kirim. Hapus dulu laporan yang menunggu"
-                        : ReportStore.MAX_QUEUED + " reports are waiting already. Delete a waiting one first."));
-            }
         }
         for (ReportStore.Entry entry : entries) {
-            LinearLayout row = views.horizontal();
-            row.setMinimumHeight(views.px(56));
-            row.setPadding(views.px(24), views.px(4), views.px(8), views.px(4));
-            LinearLayout texts = views.vertical();
-            TextView title = views.text(16, views.primary, ReportStore.SENT.equals(entry.state));
-            title.setText(stateText(entry, indo));
-            TextView sub = views.text(13, views.secondary, false);
-            sub.setText(entryDetails(entry, indo));
-            texts.addView(title);
-            texts.addView(sub);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            List<View> buttons = new ArrayList<>();
             if (ReportStore.SENT.equals(entry.state) && entry.id != null) {
                 // The issue QR code with this report's ID, also after its status dialog was closed.
-                Button qr = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-                qr.setText(indo ? "Tampilkan QR" : "QR code");
-                qr.setOnClickListener(view -> showGitHub(host, entry.id, entry.patchesVersion, entry.appVersion, indo));
-                row.addView(qr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                buttons.add(look.rowButton(indo ? "Kode QR" : "QR code", ReportLook.TEXT,
+                        () -> showGitHub(host, entry.id, entry.patchesVersion, entry.appVersion, indo)));
             }
-            Button delete = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-            delete.setText(indo ? "Hapus" : "Delete");
-            delete.setOnClickListener(view -> confirmDelete(host, entry, indo, refresh));
-            row.addView(delete, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            content.addView(row);
+            buttons.add(look.rowButton(indo ? "Hapus" : "Delete", ReportLook.RED, () -> confirmDelete(host, entry, indo, refresh)));
+            look.addRow(group, stateText(entry, indo), entryDetails(entry, indo), null, buttons.toArray(new View[0]));
         }
-        content.addView(views.divider());
-        addUpdateRow(host, views, content, indo);
-        addGitHubRow(host, views, content, indo);
-        addFeatures(host, views, content, indo);
-    }
-
-    // The project's link, with a button for the QR code of a new issue.
-    private static void addGitHubRow(Activity host, Views views, LinearLayout content, boolean indo) {
-        LinearLayout row = views.horizontal();
-        row.setMinimumHeight(views.px(56));
-        row.setPadding(views.px(24), views.px(4), views.px(8), views.px(4));
-        LinearLayout texts = views.vertical();
-        TextView title = views.text(16, views.primary, false);
-        title.setText(indo ? "Kode sumber dan laporan masalah" : "Source code and issues");
-        TextView link = views.text(13, views.secondary, false);
-        link.setText(PROJECT_URL.replaceFirst("^https://", ""));
-        texts.addView(title);
-        texts.addView(link);
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button qr = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-        qr.setText(indo ? "Tampilkan QR" : "QR code");
-        qr.setOnClickListener(view -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), indo));
-        row.addView(qr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.setOnClickListener(view -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), indo));
-        content.addView(row);
-    }
-
-    /** Whether a newer version is released (UpdateCheck): its status, and its dialog on a tap. */
-    private static void addUpdateRow(Activity host, Views views, LinearLayout content, boolean indo) {
-        LinearLayout row = views.horizontal();
-        row.setMinimumHeight(views.px(56));
-        row.setPadding(views.px(24), views.px(4), views.px(24), views.px(4));
-        LinearLayout texts = views.vertical();
-        TextView title = views.text(16, views.primary, false);
-        title.setText(UpdateCheck.getSettingsTitle(host));
-        TextView status = views.text(13, views.secondary, false);
-        status.setText(UpdateCheck.getSettingsSummary(host));
-        texts.addView(title);
-        texts.addView(status);
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TypedValue ripple = new TypedValue();
-        if (views.themed.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
-            row.setBackgroundResource(ripple.resourceId);
-        }
-        row.setOnClickListener(view -> UpdateCheck.show(host, null));
-        content.addView(row);
     }
 
     /** "Patches 0.1.5 · Google Maps 26.10.120003.E", this build's: the report screen's subtitle. */
@@ -595,69 +687,22 @@ public final class ReportPatch {
         }
     }
 
-    // The feature switches. They apply when the app starts again, so the screen restarts it.
-    private static void addFeatures(Activity host, Views views, LinearLayout content, boolean indo) {
-        content.addView(views.divider());
-        TextView heading = views.text(17, views.primary, true);
-        heading.setText(indo ? "Fitur tambahan" : "Extra features");
-        heading.setPadding(views.px(24), views.px(8), views.px(24), 0);
-        content.addView(heading);
-        content.addView(views.paragraph(SafeMode.automatic()
-                ? (indo ? "Safe mode mematikan semua fitur. Pilih fitur yang mau dinyalakan, lalu mulai ulang aplikasi. Kalau crash 2 kali lagi dalam 10 menit, safe mode kembali"
-                : "Safe mode has turned every feature off. Choose the ones to turn on, then restart the app. "
-                + "Two more crashes within 10 minutes bring safe mode back.")
-                : (indo ? "Matikan fitur yang dicurigai, lalu ketuk Mulai ulang di bawah"
-                : "Turn off a feature you suspect, then restart the app below.")));
-        List<Switch> switches = new ArrayList<>();
+    // The feature switches. They apply when Maps starts again, so the button at the top restarts it.
+    private static void addFeatures(Activity host, ReportLook look, ReportLook.Page page, LinearLayout content, boolean indo) {
+        LinearLayout group = look.group(content, indo ? "Fitur tambahan" : "Extra features");
         for (String feature : SafeMode.FEATURES) {
-            if (!SafeMode.included(feature)) continue;
-            LinearLayout row = views.horizontal();
-            row.setMinimumHeight(views.px(56));
-            row.setPadding(views.px(24), views.px(4), views.px(16), views.px(4));
-            LinearLayout texts = views.vertical();
-            TextView title = views.text(16, views.primary, false);
-            title.setText(featureName(feature, indo));
-            TextView sub = views.text(13, views.secondary, false);
-            sub.setText((indo ? "Mati: " : "Off: ") + featureOff(feature, indo));
-            texts.addView(title);
-            texts.addView(sub);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Switch toggle = new Switch(views.themed);
-            toggle.setTag(feature);
-            // In safe mode every feature is off, and the switches show that; the user turns on the ones to try.
-            Boolean pending = pendingSwitches.get(feature);
-            toggle.setChecked(pending != null ? pending : !SafeMode.automatic() && SafeMode.switchOn(feature));
-            toggle.setOnCheckedChangeListener((button, checked) -> pendingSwitches.put(feature, checked));
-            row.setOnClickListener(view -> toggle.toggle());
-            row.addView(toggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            content.addView(row);
-            switches.add(toggle);
+            if (!SafeMode.included(feature) || SafeMode.OPT_IN.contains(feature)) continue;
+            addSwitch(host, look, page, group, feature, (indo ? "Jika mati: " : "If off: ") + featureOff(feature, indo), indo);
         }
-        TextView allOn = views.action(indo ? "Pilih semua fitur menyala" : "Select all features");
-        allOn.setOnClickListener(view -> {
-            for (Switch toggle : switches) toggle.setChecked(true);
-        });
-        content.addView(allOn);
-        TextView restart = views.action(indo ? "Mulai ulang dengan fitur yang dipilih" : "Restart the app with these features");
-        restart.setOnClickListener(view -> {
-            Map<String, Boolean> chosen = new HashMap<>();
-            for (Switch toggle : switches) chosen.put((String) toggle.getTag(), toggle.isChecked());
-            new AlertDialog.Builder(host)
-                    .setTitle(indo ? "Mulai ulang aplikasi?" : "Restart the app?")
-                    .setMessage(indo ? "Aplikasi ditutup lalu dibuka lagi dengan fitur yang dipilih. Navigasi yang berjalan akan berhenti"
-                            : "The app closes and opens again with the chosen features. Active navigation stops.")
-                    .setPositiveButton(indo ? "Mulai ulang" : "Restart", (dialog, which) -> {
-                        if (SafeMode.apply(host.getApplicationContext(), chosen)) {
-                            pendingSwitches.clear();
-                            SafeMode.restartMaps(host);
-                        } else {
-                            message(host, indo ? "Pengaturan tidak tersimpan, coba lagi" : "The switches could not be saved. Try again.");
-                        }
-                    })
-                    .setNegativeButton(indo ? "Batal" : "Cancel", null)
-                    .show();
-        });
-        content.addView(restart);
+        LinearLayout buttons = look.row();
+        buttons.setPadding(0, look.px(18), 0, 0);
+        buttons.addView(look.button(indo ? "Nyalakan semua" : "Turn all on", () -> {
+            for (String feature : SafeMode.FEATURES) {
+                if (SafeMode.included(feature) && !SafeMode.OPT_IN.contains(feature)) pendingSwitches.put(feature, true);
+            }
+            refreshScreen();
+        }));
+        content.addView(buttons);
     }
 
     private static String featureName(String feature, boolean indo) {
@@ -673,6 +718,8 @@ public final class ReportPatch {
             case SafeMode.WINDOW_REFRESH: return indo ? "Sesuaikan tata letak saat layar dibagi" : "Split-screen layout refresh";
             case SafeMode.CARD_ROOM: return indo ? "Ruang untuk kartu musik MyLauncher" : "Room for MyLauncher's music card";
             case SafeMode.LOW_MEMORY: return indo ? "Mode memori rendah (eksperimental)" : "Low memory mode (experimental)";
+            case SafeMode.OFFLINE_ENGINE: return indo ? "Pakai mesin unduhan Maps sendiri" : "Use Maps\u2019 own download engine";
+            case SafeMode.OFFLINE_LOG: return indo ? "Catat unduhan offline" : "Record offline downloads";
             default: return indo ? "Baris tambahan di Setelan" : "Extra rows in Settings";
         }
     }

@@ -34,7 +34,7 @@ import app.morphe.extension.shared.Utils;
  * Safe mode and Maps Car's feature switches.
  * <p>
  * Each optional feature asks {@link #on} before it does anything. A feature runs when its patch is in
- * this APK, its switch is on (in the report screen; all on by default) and automatic safe mode is off.
+ * this APK, its switch is on (in the report screen; on by default, except those in {@link #OPT_IN}) and automatic safe mode is off.
  * Automatic safe mode starts when the main process crashes twice within 10 minutes and turns every
  * feature off. It ends when the user restarts Maps Car from the report screen, or with an app update.
  * The core (MicroG-RE, Android 10 compatibility, the crash log and the problem report) is never
@@ -52,10 +52,13 @@ public final class SafeMode {
     static final String UI_DENSITY = "ui_density", LANGUAGE = "language", DRIVER_SIDE = "driver_side", COLOR_SCHEME = "color_scheme",
             BUILDINGS_3D = "buildings_3d", CLUSTER_SATELLITE = "cluster_satellite",
             SEND_TO_CAR = "send_to_car", TTS_WARMUP = "tts_warmup", WINDOW_REFRESH = "window_refresh",
-            SETTINGS_ROWS = "settings_rows", CARD_ROOM = "card_room", LOW_MEMORY = "low_memory";
+            SETTINGS_ROWS = "settings_rows", CARD_ROOM = "card_room", LOW_MEMORY = "low_memory",
+            OFFLINE_ENGINE = "offline_engine", OFFLINE_LOG = "offline_log";
     /** Every switchable feature, in the report screen's order. */
     static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D,
-            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY};
+            SEND_TO_CAR, TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY, OFFLINE_ENGINE, OFFLINE_LOG};
+    /** Switches that are off until the user turns them on ({@link OfflineDownloads}), shown apart from the others. */
+    static final List<String> OPT_IN = Arrays.asList(OFFLINE_ENGINE, OFFLINE_LOG);
     /** In the core patch; the others are in the APK only when their own patch was included. */
     private static final List<String> CORE = Arrays.asList(UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE,
             TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS);
@@ -85,7 +88,7 @@ public final class SafeMode {
 
         boolean switchOn(String feature) {
             Boolean on = switches.get(feature);
-            return on == null || on;
+            return on == null ? !OPT_IN.contains(feature) : on;
         }
 
         JSONObject toJson() throws JSONException {
@@ -102,7 +105,7 @@ public final class SafeMode {
             State state = new State();
             JSONObject switches = json.optJSONObject("switches");
             if (switches != null) {
-                for (String feature : FEATURES) if (switches.has(feature)) state.switches.put(feature, switches.optBoolean(feature, true));
+                for (String feature : FEATURES) if (switches.has(feature)) state.switches.put(feature, switches.optBoolean(feature, !OPT_IN.contains(feature)));
             }
             state.automatic = json.optBoolean("automatic");
             state.since = json.optLong("since");
@@ -189,6 +192,7 @@ public final class SafeMode {
         if (included(SEND_TO_CAR)) names.add("Send to car");
         if (included(CARD_ROOM)) names.add("Room for MyLauncher's music card");
         if (included(LOW_MEMORY)) names.add("Low memory mode");
+        if (included(OFFLINE_ENGINE)) names.add("Offline map downloads");
         return names;
     }
 
@@ -219,10 +223,10 @@ public final class SafeMode {
         if (isReportProcess() || !included(feature)) return false;
         State current = state;
         if (current == null) {
-            if (!Utils.isContextSet()) return true;
+            if (!Utils.isContextSet()) return !OPT_IN.contains(feature);
             load(Utils.getContext());
             current = state;
-            if (current == null) return true;
+            if (current == null) return !OPT_IN.contains(feature);
         }
         return current.switchOn(feature) && !current.automatic;
     }
@@ -230,7 +234,7 @@ public final class SafeMode {
     /** The stored switch (what the user chose), regardless of safe mode. */
     static boolean switchOn(String feature) {
         State current = state;
-        return current == null || current.switchOn(feature);
+        return current == null ? !OPT_IN.contains(feature) : current.switchOn(feature);
     }
 
     static boolean automatic() {
@@ -243,10 +247,10 @@ public final class SafeMode {
         return current != null ? current.since : 0;
     }
 
-    /** Included features whose switch is off. */
+    /** Included features whose switch the user turned off. */
     static int switchedOff() {
         int off = 0;
-        for (String feature : FEATURES) if (included(feature) && !switchOn(feature)) off++;
+        for (String feature : FEATURES) if (included(feature) && !OPT_IN.contains(feature) && !switchOn(feature)) off++;
         return off;
     }
 
@@ -576,7 +580,7 @@ public final class SafeMode {
             if (!included(feature)) continue;
             switches.put(feature, switchOn(feature));
             // In the report screen's process nothing runs; what the main process runs follows the stored state.
-            features.put(feature, current != null ? current.switchOn(feature) && !current.automatic : true);
+            features.put(feature, current != null ? current.switchOn(feature) && !current.automatic : !OPT_IN.contains(feature));
         }
         JSONArray recent = new JSONArray();
         List<Crash> crashes = readCrashes(context);

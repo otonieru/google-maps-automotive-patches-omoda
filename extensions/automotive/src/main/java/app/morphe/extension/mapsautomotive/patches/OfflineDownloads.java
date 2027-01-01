@@ -1,0 +1,467 @@
+package app.morphe.extension.mapsautomotive.patches;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.SystemClock;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+
+import app.morphe.extension.shared.Utils;
+
+/**
+ * Offline map downloads that stay at 0% (patch "Offline map downloads", fork addition). Two switches in the report
+ * screen, both off by default:
+ * <p>
+ * <b>Engine.</b> Maps fetches the files of an offline area through Cronet, which it takes from Play services, here
+ * MicroG-RE, whose Cronet is much older than the one Maps was built for. With the switch on, only the file downloader gets
+ * the Java engine that is inside Maps (JavaCronetProvider, on HttpURLConnection). Its HTTPS connections use the head
+ * unit's own TLS, because Maps' default one asks Play services again. Everything else in Maps keeps its engine.
+ * <p>
+ * <b>Log.</b> What Maps does with each file, in files/morphe_offline/log.txt (at most 64 KiB, this app's private
+ * storage) and in logcat (tag MorpheOffline). It has no addresses but the server's name, and no place names: files are
+ * numbered. Turning the switch off deletes it.
+ * <p>
+ * Each switch is read once per process, so a change applies after a restart. No hook may throw into Maps.
+ */
+@SuppressWarnings("unused")
+public final class OfflineDownloads {
+    private static final String TAG = "MorpheOffline";
+    private static final String DIR = "morphe_offline", FILE = "log.txt";
+    private static final int MAX_FILE_BYTES = 64 * 1024, MAX_LINES_SHOWN = 300, MAX_NUMBERS = 1000, MAX_CAUSES = 4;
+    private static final int CONNECT_TIMEOUT_MS = 20_000, READ_TIMEOUT_MS = 60_000;
+    private static final long CHECK_GAP_MS = 10_000;
+    /** The head unit's own TLS provider (Conscrypt's name in the platform). */
+    private static final String PLATFORM_TLS = "AndroidOpenSSL";
+    static final char INFO = 'I', GOOD = 'G', BAD = 'E';
+
+    private static volatile Boolean engineOn, logOn;
+    private static final Object lock = new Object(), fileLock = new Object();
+    // Guarded by lock.
+    private static final Map<String, Integer> numbers = new LinkedHashMap<String, Integer>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+            return size() > MAX_NUMBERS;
+        }
+    };
+    private static final Map<Object, Integer> requests = new WeakHashMap<>();
+    private static int lastNumber;
+    private static long lastCheck;
+    private static ExecutorService writer;
+    private static SSLSocketFactory platformTls;
+    /** The file whose request this thread builds. */
+    private static final ThreadLocal<Integer> asking = new ThreadLocal<>();
+    /** Why the download this thread reports ended, until Maps hands the result on. */
+    private static final ThreadLocal<Throwable> failure = new ThreadLocal<>();
+
+    private OfflineDownloads() {
+    }
+
+    /** One line of the log: when, how it reads (INFO, GOOD, BAD) and the text. */
+    static final class Line {
+        final long at;
+        final char kind;
+        final String text;
+
+        Line(long at, char kind, String text) {
+            this.at = at;
+            this.kind = kind;
+            this.text = text;
+        }
+    }
+
+    private static boolean engineOn() {
+        Boolean on = engineOn;
+        if (on == null) engineOn = on = SafeMode.on(SafeMode.OFFLINE_ENGINE);
+        return on;
+    }
+
+    private static boolean logOn() {
+        Boolean on = logOn;
+        if (on == null) logOn = on = SafeMode.on(SafeMode.OFFLINE_LOG);
+        return on;
+    }
+
+    // The engine.
+
+    /** Injection point: the Cronet engine the file downloader gets; the one it keeps comes back. */
+    public static Object engine(Object current) {
+        Object engine = current;
+        boolean own = false;
+        try {
+            if (engineOn()) {
+                Object made = javaEngine();
+                if (made != null) {
+                    engine = made;
+                    own = true;
+                }
+            }
+        } catch (Throwable error) {
+            ReportLog.w(TAG, "Maps' own engine not made, the downloads keep the usual one", error);
+            add(BAD, "Maps' own engine could not start: " + describe(error));
+        }
+        try {
+            if (own) ReportLog.i(TAG, "offline downloads use Maps' own engine");
+            if (logOn()) add(INFO, "Engine: " + (own ? "Maps' own" : "the usual one") + " (" + version(engine) + ")");
+        } catch (Throwable ignored) {
+            // Only the log line is lost.
+        }
+        return engine;
+    }
+
+    // new JavaCronetProvider(context).createBuilder().build(), by reflection: these names are Cronet's public API, which R8 keeps.
+    private static Object javaEngine() throws ReflectiveOperationException {
+        Context context = Utils.getContext();
+        ClassLoader loader = context.getClassLoader();
+        Object provider = loader.loadClass("org.chromium.net.impl.JavaCronetProvider").getConstructor(Context.class).newInstance(context);
+        Object builder = loader.loadClass("org.chromium.net.CronetProvider").getMethod("createBuilder").invoke(provider);
+        Object engine = loader.loadClass("org.chromium.net.CronetEngine$Builder").getMethod("build").invoke(builder);
+        return loader.loadClass("org.chromium.net.CronetEngine").isInstance(engine) ? engine : null;
+    }
+
+    private static String version(Object engine) {
+        if (engine == null) return "none";
+        try {
+            return String.valueOf(maps("org.chromium.net.CronetEngine").getMethod("getVersionString").invoke(engine));
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return "version unknown";
+        }
+    }
+
+    /** Injection point: replaces URL.openConnection() in Maps' own engine. */
+    public static URLConnection openConnection(URL url) throws IOException {
+        URLConnection connection = url.openConnection();
+        try {
+            if (engineOn()) {
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(platformTls());
+            }
+        } catch (Throwable error) {
+            ReportLog.w(TAG, "the head unit's own TLS not used", error);
+            add(BAD, "The car's own secure connection could not be used: " + describe(error));
+        }
+        return connection;
+    }
+
+    // Certificates and host names are checked as by any app: the platform's default trust managers.
+    private static SSLSocketFactory platformTls() throws Exception {
+        synchronized (lock) {
+            if (platformTls == null) {
+                SSLContext context = SSLContext.getInstance("TLS", PLATFORM_TLS);
+                context.init(null, null, null);
+                platformTls = context.getSocketFactory();
+            }
+            return platformTls;
+        }
+    }
+
+    // The log's hooks.
+
+    /** Injection point: Maps asks its offline store which file to fetch next. */
+    public static void checked() {
+        try {
+            if (!logOn()) return;
+            synchronized (lock) {
+                long now = SystemClock.elapsedRealtime();
+                if (lastCheck != 0 && now - lastCheck < CHECK_GAP_MS) return;
+                lastCheck = now;
+            }
+            add(INFO, "Maps looked for files to download. " + network());
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: Maps skips a file because of Incognito mode. */
+    public static void incognito() {
+        try {
+            if (logOn()) add(BAD, "Skipped: Maps is in Incognito mode");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: Maps' offline store failed to answer. */
+    public static void storeFailed(Throwable reason) {
+        try {
+            if (logOn()) add(BAD, "Maps' offline store failed: " + describe(reason));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: a file is in the downloader's queue. */
+    public static void queued(URI address) {
+        try {
+            if (!logOn() || address == null) return;
+            add(INFO, "File " + number(address.toString()) + " waiting (" + server(address.getScheme(), address.getHost()) + ")");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: a request for the file is made, once per try. */
+    public static void asked(String address) {
+        try {
+            if (!logOn() || address == null) return;
+            int number = number(address);
+            asking.set(number);
+            add(INFO, "File " + number + " asked for");
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the object that hears about the request the same thread is making. */
+    public static void listening(Object listener) {
+        try {
+            if (!logOn()) return;
+            Integer number = asking.get();
+            asking.remove();
+            if (number == null || listener == null) return;
+            synchronized (lock) {
+                requests.put(listener, number);
+            }
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the server's answer. */
+    public static void answered(Object listener, Object request, Object response) {
+        try {
+            if (!logOn()) return;
+            int status = (Integer) response("getHttpStatusCode", response);
+            add(status >= 400 ? BAD : INFO, file(listener) + ": server answered " + status);
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: the whole file came. */
+    public static void received(Object listener, Object request, Object response) {
+        try {
+            if (!logOn()) return;
+            long bytes = (Long) response("getReceivedByteCount", response);
+            add(INFO, file(listener) + ": received" + (bytes > 0 ? ", " + size(bytes) : ""));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: a try failed. */
+    public static void broke(Object listener, Object request, Object response, Object reason) {
+        try {
+            if (logOn()) add(BAD, file(listener) + ": connection failed, " + describe(reason instanceof Throwable ? (Throwable) reason : null));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: a download ended with this error; {@link #finished} follows in the same thread if it was a file's. */
+    public static void failed(Throwable reason) {
+        try {
+            if (logOn()) failure.set(reason);
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: a download ended well; {@link #finished} follows in the same thread if it was a file's. */
+    public static void succeeded() {
+        try {
+            if (logOn()) failure.remove();
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    /** Injection point: Maps hands a file's result to its offline store. */
+    public static void finished(String address) {
+        try {
+            if (!logOn()) return;
+            Throwable reason = failure.get();
+            failure.remove();
+            String file = "File " + number(address);
+            if (reason == null) add(GOOD, file + " saved");
+            else add(BAD, file + " failed: " + describe(reason));
+        } catch (Throwable error) {
+            lost(error);
+        }
+    }
+
+    private static void lost(Throwable error) {
+        ReportLog.w(TAG, "a log line is lost", error);
+    }
+
+    private static int number(String address) {
+        synchronized (lock) {
+            Integer number = numbers.get(address);
+            if (number == null) {
+                number = ++lastNumber;
+                numbers.put(address, number);
+            }
+            return number;
+        }
+    }
+
+    private static String file(Object listener) {
+        synchronized (lock) {
+            Integer number = requests.get(listener);
+            return number == null ? "A file" : "File " + number;
+        }
+    }
+
+    private static String server(String scheme, String host) {
+        return host != null ? host : scheme != null ? scheme : "no server";
+    }
+
+    private static Class<?> maps(String name) throws ClassNotFoundException {
+        return Utils.getContext().getClassLoader().loadClass(name);
+    }
+
+    private static Object response(String method, Object response) throws ReflectiveOperationException {
+        return maps("org.chromium.net.UrlResponseInfo").getMethod(method).invoke(response);
+    }
+
+    private static String size(long bytes) {
+        return bytes < 1024 * 1024 ? Math.max(1, bytes / 1024) + " KB" : bytes * 10 / (1024 * 1024) / 10.0 + " MB";
+    }
+
+    private static String network() {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) Utils.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network network = manager.getActiveNetwork();
+            NetworkCapabilities can = network == null ? null : manager.getNetworkCapabilities(network);
+            if (can == null) return "No network";
+            String kind = can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi"
+                    : can.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "Mobile data" : "Other network";
+            return kind + (can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? ", internet OK" : ", no internet")
+                    + (can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ? "" : ", metered");
+        } catch (RuntimeException error) {
+            return "Network unknown";
+        }
+    }
+
+    /** The error and its causes. Addresses in the messages are left out, since a file's address can tell the area. */
+    static String describe(Throwable error) {
+        if (error == null) return "no reason given";
+        StringBuilder text = new StringBuilder();
+        Throwable next = error;
+        for (int i = 0; next != null && i < MAX_CAUSES; i++) {
+            if (i > 0) text.append(" < ");
+            text.append(next.getClass().getSimpleName());
+            String message = next.getMessage();
+            if (message != null && !message.isEmpty()) text.append(": ").append(clean(message));
+            next = next.getCause() == next ? null : next.getCause();
+        }
+        return text.toString();
+    }
+
+    static String clean(String message) {
+        String text = message.replaceAll("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+", "(address)").replaceAll("/(data|storage)/\\S+", "(file)")
+                .replaceAll("\\s+", " ").trim();
+        return text.length() > 160 ? text.substring(0, 159) + "\u2026" : text;
+    }
+
+    // The file.
+
+    private static File file(Context context) {
+        return new File(new File(context.getFilesDir(), DIR), FILE);
+    }
+
+    private static void add(char kind, String text) {
+        if (!logOn()) return;
+        Log.println(kind == BAD ? Log.WARN : Log.INFO, TAG, text);
+        long at = System.currentTimeMillis();
+        Context context = Utils.getContext();
+        if (context == null) return;
+        synchronized (lock) {
+            if (writer == null) {
+                writer = Executors.newSingleThreadExecutor(task -> {
+                    Thread thread = new Thread(task, TAG);
+                    thread.setPriority(Thread.MIN_PRIORITY);
+                    thread.setDaemon(true);
+                    return thread;
+                });
+            }
+            writer.execute(() -> write(file(context), at + "\t" + kind + "\t" + text + "\n"));
+        }
+    }
+
+    private static void write(File file, String line) {
+        synchronized (fileLock) {
+            try {
+                File dir = file.getParentFile();
+                if (dir != null && !dir.isDirectory() && !dir.mkdirs()) return;
+                byte[] bytes = line.getBytes(StandardCharsets.UTF_8);
+                if (file.length() + bytes.length > MAX_FILE_BYTES) halve(file);
+                try (OutputStream out = new FileOutputStream(file, true)) {
+                    out.write(bytes);
+                }
+            } catch (IOException | RuntimeException error) {
+                // The line is lost; logcat still has it.
+            }
+        }
+    }
+
+    // Full: keeps the newer half.
+    private static void halve(File file) throws IOException {
+        String text = new String(ReportStore.readFile(file), StandardCharsets.UTF_8);
+        int from = text.indexOf('\n', text.length() / 2);
+        File temporary = new File(file.getParentFile(), FILE + ".tmp");
+        try (OutputStream out = new FileOutputStream(temporary, false)) {
+            if (from >= 0) out.write(text.substring(from + 1).getBytes(StandardCharsets.UTF_8));
+        }
+        if (!temporary.renameTo(file)) throw new IOException("log not replaced");
+    }
+
+    /** For the report screen, off the main thread: the newest lines, oldest first. */
+    static List<Line> lines(Context context) {
+        List<Line> lines = new ArrayList<>();
+        File file = file(context);
+        if (!file.isFile()) return lines;
+        try {
+            for (String line : new String(ReportStore.readFile(file), StandardCharsets.UTF_8).split("\n")) {
+                String[] parts = line.split("\t", 3);
+                if (parts.length != 3 || parts[1].length() != 1) continue;
+                try {
+                    lines.add(new Line(Long.parseLong(parts[0]), parts[1].charAt(0), parts[2]));
+                } catch (NumberFormatException ignored) {
+                    // A damaged line.
+                }
+            }
+        } catch (IOException error) {
+            ReportLog.w(TAG, "log unreadable", error);
+        }
+        return lines.size() > MAX_LINES_SHOWN ? new ArrayList<>(lines.subList(lines.size() - MAX_LINES_SHOWN, lines.size())) : lines;
+    }
+
+    /** For the report screen, off the main thread: deletes the log. */
+    static void delete(Context context) {
+        File file = file(context);
+        if (file.isFile() && !file.delete()) ReportLog.w(TAG, "log not deleted");
+    }
+}
