@@ -801,6 +801,7 @@ public final class ReportPatch {
             case SafeMode.BUILDINGS_3D: return language.choose("3D buildings", "อาคาร 3 มิติ (3D buildings)", "Edificios 3D");
             case SafeMode.SPEED_LIMITS: return language.choose("Speed limits", "ป้ายจำกัดความเร็ว", "Límites de velocidad");
             case SafeMode.ZOOM_BUTTONS: return language.choose("Hide zoom buttons", "ซ่อนปุ่มซูม", "Ocultar botones de zoom");
+            case SafeMode.VEHICLE_ICON: return language.choose("Vehicle icon", "ไอคอนรถ", "Icono de vehículo");
             case SafeMode.TRAFFIC_DELAY: return language.choose("Traffic delay and trip bar", "เวลาที่รถติดเพิ่มและแถบการเดินทาง",
                     "Retraso del tráfico y barra del viaje");
             case SafeMode.SEND_TO_CAR: return language.choose("Send to car", "ส่งไปยังรถ", "Enviar al coche");
@@ -840,6 +841,8 @@ public final class ReportPatch {
                     "el límite de velocidad solo aparece en navegación o donde Google lo activa");
             case SafeMode.ZOOM_BUTTONS: return language.choose("the + and − zoom buttons show beside the map",
                     "ปุ่มซูม + และ − แสดงข้างแผนที่", "los botones + y − de zoom aparecen junto al mapa");
+            case SafeMode.VEHICLE_ICON: return language.choose("the map always shows the arrow", "แผนที่ใช้ลูกศรเสมอ",
+                    "el mapa siempre muestra la flecha");
             case SafeMode.TRAFFIC_DELAY: return language.choose("no (+N min) after the travel time, trip bar or waits on the route line",
                     "ไม่มี (+N นาที) หลังเวลาเดินทาง แถบการเดินทาง และสีจุดรอบนเส้นนำทาง",
                     "sin (+N min) tras el tiempo de viaje, barra del viaje ni esperas en la ruta");

@@ -53,10 +53,10 @@ public final class SafeMode {
             BUILDINGS_3D = "buildings_3d", SPEED_LIMITS = "speed_limits", CLUSTER_SATELLITE = "cluster_satellite", SEND_TO_CAR = "send_to_car",
             NAVIGATION_SPEECH = "navigation_speech", TTS_WARMUP = "tts_warmup",
             WINDOW_REFRESH = "window_refresh", SETTINGS_ROWS = "settings_rows", SMOOTH_ARROW = "smooth_arrow", TUNNEL_RHYTHM = "tunnel_rhythm", PIPELINE_PRIORITY = "pipeline_priority", LOCATION_KEEPER = "location_keeper",
-            TRAFFIC_DELAY = "traffic_delay", ZOOM_BUTTONS = "zoom_buttons", STUCK_POSITION = "stuck_position", // This fork's.
+            TRAFFIC_DELAY = "traffic_delay", ZOOM_BUTTONS = "zoom_buttons", VEHICLE_ICON = "vehicle_icon", STUCK_POSITION = "stuck_position", // This fork's.
             CARD_ROOM = "card_room", LOW_MEMORY = "low_memory";
     /** Every switchable feature, in the report screen's order. */
-    static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D, SPEED_LIMITS, ZOOM_BUTTONS, TRAFFIC_DELAY, SEND_TO_CAR, SMOOTH_ARROW, STUCK_POSITION, TUNNEL_RHYTHM, PIPELINE_PRIORITY, LOCATION_KEEPER, NAVIGATION_SPEECH,
+    static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D, SPEED_LIMITS, ZOOM_BUTTONS, VEHICLE_ICON, TRAFFIC_DELAY, SEND_TO_CAR, SMOOTH_ARROW, STUCK_POSITION, TUNNEL_RHYTHM, PIPELINE_PRIORITY, LOCATION_KEEPER, NAVIGATION_SPEECH,
             TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY};
     /** In the core patch; the others are in the APK only when their own patch was included. */
     private static final List<String> CORE = Arrays.asList(UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE,
@@ -192,6 +192,7 @@ public final class SafeMode {
         if (included(BUILDINGS_3D)) names.add("3D buildings");
         if (included(SPEED_LIMITS)) names.add("Speed limits");
         if (included(ZOOM_BUTTONS)) names.add("Zoom buttons");
+        if (included(VEHICLE_ICON)) names.add("Vehicle icon");
         if (included(TRAFFIC_DELAY)) names.add("Traffic delay and trip bar");
         if (included(SEND_TO_CAR)) names.add("Send to car");
         if (included(SMOOTH_ARROW)) names.add("Smooth arrow");

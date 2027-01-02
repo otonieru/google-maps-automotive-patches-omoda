@@ -2,7 +2,7 @@
 
 Google Maps Automotive on the Chery Omoda head unit (Android 10, API 29) with [MicroG-RE 7.3.0](https://github.com/MorpheApp/MicroG-RE/releases/tag/7.3.0). The patched app, **Maps**, installs alongside phone Google Maps. This repository publishes `.mpp` bundles only; bring your own original APK.
 
-Forked from [fangkampanat/google-maps-automotive-patches](https://github.com/fangkampanat/google-maps-automotive-patches), which targets BYD DiLink; this version is based on its 0.3.3. Only what suits an Omoda is kept: the patches for BYD cars, their code and their texts are left out, and so are those that MyLauncher already covers (music card, floating window) or that an Omoda has no use for (vehicle icon, account switch, Home and Work shortcuts, even map motion, collapsed search card).
+Forked from [fangkampanat/google-maps-automotive-patches](https://github.com/fangkampanat/google-maps-automotive-patches), which targets BYD DiLink; this version is based on its 0.3.3. Only what suits an Omoda is kept: the patches for BYD cars, their code and their texts are left out, and so are those that MyLauncher already covers (music card, floating window) or that an Omoda has no use for (account switch, Home and Work shortcuts, even map motion, collapsed search card).
 
 Works best with **MyLauncher**: its *Day & night* setting switches the head unit's night mode from the headlights, so Maps' Color scheme **System** follows the headlights too.
 
@@ -34,6 +34,8 @@ On by default:
 - **Navigation speech**: When Google's online voice has no prompt ready, Maps uses the head unit's voice, so you still hear street names.
 
 Off by default, tick them in Morphe Desktop if you want them: **Smooth arrow**, **Tunnel rhythm**, **Position priority**, **Speed limits** (the sign also without guidance), **Zoom buttons** (hides + and −, keeps your zoom), **Traffic delay and trip bar**. They were made and tested on a BYD; none has been tried on an Omoda yet.
+
+- **Vehicle icon** (also off by default): A 3D car on the map instead of the arrow, chosen in Maps' Settings: the Omoda in blue, black, white, red, dark grey or teal green, or Google's Car, SUV or Truck. The Omoda is made on the head unit, once for each color, from the model that its own firmware has for the camera view (`/system/etc/avmdata/car/car.glb`); this project does not contain it. Without that file the Omoda is not listed. If an icon can't be shown, you see the arrow.
 
 ### More
 
@@ -112,6 +114,7 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | Stuck position fix | Keeps Maps from starting at an old place: with a good GPS fix it leaves out the position it saved when the car last stopped. If the arrow still stays more than 200 m from GPS while the car is parked, Maps works out its position again. |  |
 | Traffic delay and trip bar | While navigating, shows "(+N min)" after the travel time when traffic adds to it, and a trip progress bar in the trip box or beside the map. Slow stretches and long waits are orange or red on the bar and on the route line. Off by default: turn each part on in the Traffic delay and trip bar row in Settings. Tested on a Dolphin and a Seal. |  |
 | Tunnel rhythm | Without GPS (tunnels), Maps places the arrow about every second instead of every 1.5-2 s. A switch in the Position and arrow row in Settings. |  |
+| Vehicle icon | Adds a Vehicle icon row to Settings: your Omoda in blue, black, white, red, dark grey or teal green, or Google's 3D car, SUV or truck, on the map instead of the arrow. The Omoda comes from the head unit itself, so it is there only where the firmware has its 3D model. The arrow stays until you choose one, and whenever Maps can't show the icon. |  |
 | Zoom buttons | Hides the + and - buttons beside the map and moves the arrival time card to the edge, so more of the map shows. The Zoom buttons row in Settings brings the buttons back or leaves the card where it was. The zoom you set also stays when you come back to Maps, until you tap the recenter button or start guidance. |  |
 
 <!-- PATCHES_END -->
