@@ -1,12 +1,9 @@
 package app.morphe.extension.mapsautomotive.patches;
 
-import android.app.ActionBar;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
-import android.view.MenuItem;
 
 /**
  * The problem report's own screen: "Report" and the app's name in the launcher, also opened from the row in
@@ -43,21 +40,12 @@ public final class ReportActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // The manifest gives no theme, so the window would take Maps' application theme. Dark or light with the M3 colors
-        // (in this process the system's night flag), on the M3 surface, so the screen's views can be read.
-        M3.Colors colors = M3.colors(this);
-        setTheme(colors.night ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
+        // The manifest gives no theme, so the window would take Maps' application theme. The screen has its own title (ReportLook).
+        setTheme(android.R.style.Theme_DeviceDefault_NoActionBar);
         super.onCreate(savedInstanceState);
-        getWindow().setBackgroundDrawable(new ColorDrawable(colors.surface));
         AppLanguage.Language language = UiDensityPatch.language(this);
         String name = ReportPatch.reportName(this);
         setTitle(language != AppLanguage.Language.ENGLISH || name == null ? ReportPatch.getSettingsTitle(this) : name);
-        ActionBar bar = getActionBar();
-        if (bar != null) {
-            bar.setDisplayHomeAsUpEnabled(true);
-            // The versions an issue asks for, always in view.
-            bar.setSubtitle(ReportPatch.versions(this, language));
-        }
         ReportUploader.start(getApplicationContext());
         refresh = ReportPatch.attachScreen(this);
         // The update notification opens this screen with the update dialog over it; Recents replays that intent, so not then.
@@ -113,6 +101,7 @@ public final class ReportActivity extends Activity {
         Runnable listener = ReportPatch.onUploadChange(refresh);
         listener.run();
         ReportUploader.setListener(listener);
+        ReportPatch.screenShown(this, true);
         if (missingMicroG != null && MicroG.installed(this)) {
             // Installed while this screen was behind: it is an ordinary report screen now.
             closeMissingMicroG();
@@ -123,6 +112,7 @@ public final class ReportActivity extends Activity {
     @Override
     protected void onPause() {
         ReportUploader.setListener(null);
+        ReportPatch.screenShown(this, false);
         super.onPause();
     }
 
@@ -131,14 +121,5 @@ public final class ReportActivity extends Activity {
         closeMissingMicroG();
         ReportPatch.detachScreen(this);
         super.onDestroy();
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            finish();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
     }
 }

@@ -55,10 +55,10 @@ final class VehicleModels {
     /** Maps' names of the files it downloads: the list, and the model with or without "temp_". */
     private static final String MAPS_NEW_LIST = "temp_manifest_", MAPS_MODEL = "model.fbx";
     /**
-     * The model's longest side in dp, before Maps' own factor of 0.4 to 1 for the zoom and the tilt; 60 is the size of
-     * Maps' own marker. A real car is longer for its width than Google's three, so it gets a little more.
+     * The model's longest side in dp, before the factor for the zoom and the tilt ({@link VehicleIcon#zoomFactor}); 60 is the size of
+     * Maps' own marker. A real car is longer for its width than Google's three, so it gets more (66 looked small in the car).
      */
-    static final int SIZE_DP = 60, OWN_SIZE_DP = 66;
+    static final int SIZE_DP = 60, OWN_SIZE_DP = 78;
     /**
      * Stands the models on their wheels with the front in the driving direction. Maps takes the points as the files hold
      * them, front +X and top +Z (seen on the Dolphin); "Z_UP" makes the top Maps' own Y first.

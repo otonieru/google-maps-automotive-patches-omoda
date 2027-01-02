@@ -87,6 +87,8 @@ public final class ReportPatch {
     private static WeakReference<Activity> screenHost;
     /** Switches changed on the screen and not yet applied, so a refresh keeps them. */
     private static final Map<String, Boolean> pendingSwitches = new HashMap<>();
+    /** Fork: the open screen's look. Main thread. */
+    private static ReportLook look;
 
     private ReportPatch() {
     }
@@ -231,16 +233,15 @@ public final class ReportPatch {
     /** From ReportActivity: builds the screen on it and returns its refresh. */
     static Runnable attachScreen(Activity host) {
         AppLanguage.Language language = UiDensityPatch.language(host);
-        Views views = new Views(host);
-        LinearLayout content = views.vertical();
-        content.setPadding(0, views.px(8), 0, views.px(24));
-        ScrollView root = new ScrollView(host);
-        root.addView(content);
-        host.setContentView(root);
+        ReportLook shown = new ReportLook(host);
+        ReportLook.Page page = shown.new Page(language.choose("Maps features", "ฟีเจอร์ของ Maps", "Funciones de Maps"), versions(host, language),
+                language.choose("Back", "กลับ", "Atrás"), host::finish);
+        shown.show(page);
+        look = shown;
         pendingSwitches.clear();
         Runnable[] refresh = new Runnable[1];
         refresh[0] = () -> {
-            if (!host.isFinishing() && !host.isDestroyed()) fillScreen(host, views, content, language, refresh[0]);
+            if (!host.isFinishing() && !host.isDestroyed()) fillScreen(host, shown, page, language, refresh[0]);
         };
         screenRefresh = refresh[0];
         screenHost = new WeakReference<>(host);
@@ -251,6 +252,13 @@ public final class ReportPatch {
             host.runOnUiThread(refresh[0]);
         });
         return refresh[0];
+    }
+
+    /** From ReportActivity: the screen [host] comes to the front or leaves it. */
+    static void screenShown(Activity host, boolean shown) {
+        if (look == null || screenHost == null || screenHost.get() != host) return;
+        if (shown) look.resume();
+        else look.pause();
     }
 
     /** The uploader's listener while the screen shows: the report ID dialog over it, if open, then the screen. */
@@ -283,131 +291,70 @@ public final class ReportPatch {
         screenRefresh = null;
         statusRefresh = null;
         pendingSwitches.clear();
+        if (look != null) look.pause();
+        look = null;
     }
 
-    // The screen: safe mode, a new report, the queued, sent, failed and expired ones, the update and GitHub rows, then
-    // the switches (the long list last).
-    private static void fillScreen(Activity host, Views views, LinearLayout content, AppLanguage.Language language, Runnable refresh) {
+    // Fork: the screen in MyLauncher's look: safe mode, the switches, then reports, updates and the GitHub row.
+    private static void fillScreen(Activity host, ReportLook look, ReportLook.Page page, AppLanguage.Language language, Runnable refresh) {
+        LinearLayout content = page.body;
         content.removeAllViews();
         Context app = host.getApplicationContext();
         SafeMode.refresh(app);
         if (SafeMode.automatic()) {
-            TextView safeMode = views.text(17, views.accent, true);
-            safeMode.setText(language.choose("Safe mode: extra features are off", "Safe mode: ฟีเจอร์เสริมปิดอยู่",
-                    "Modo seguro: las funciones extra están desactivadas"));
-            safeMode.setPadding(views.px(24), views.px(8), views.px(24), 0);
-            content.addView(safeMode);
-            SimpleDateFormat local = localFormat(language);
-            content.addView(views.paragraph(language.choose(
-                    "The app crashed twice within 10 minutes (" + local.format(new Date(SafeMode.automaticSince()))
-                    + "). Send a report below, then turn features back on under \"Extra features\".",
-                    "แอปเด้ง 2 ครั้งภายใน 10 นาที (" + local.format(new Date(SafeMode.automaticSince()))
-                    + ") ส่งรายงานด้านล่าง แล้วเปิดฟีเจอร์กลับที่ \"ฟีเจอร์เสริม\"",
-                    "La app se cerró dos veces en 10 minutos (" + local.format(new Date(SafeMode.automaticSince()))
-                    + "). Envía un informe abajo y vuelve a activar las funciones en \"Funciones extra\".")));
-            content.addView(views.divider());
+            String since = localFormat(language).format(new Date(SafeMode.automaticSince()));
+            look.note(content, language.choose("Safe mode: every feature is off, because Maps crashed twice within 10 minutes (" + since
+                            + "). Turn on the ones to try, then restart Maps. Two more crashes within 10 minutes bring safe mode back.",
+                    "Safe mode: ปิดทุกฟีเจอร์ เพราะ Maps เด้ง 2 ครั้งใน 10 นาที (" + since
+                            + ") เปิดฟีเจอร์ที่จะลอง แล้วเริ่ม Maps ใหม่ ถ้าเด้งอีก 2 ครั้งใน 10 นาที safe mode จะกลับมา",
+                    "Modo seguro: todas las funciones están desactivadas porque Maps se cerró dos veces en 10 minutos (" + since
+                            + "). Activa las que quieras probar y reinicia Maps. Dos bloqueos más en 10 minutos volverán a activar el modo seguro."), ReportLook.RED);
         }
+        addFeatures(host, look, page, content, language);
+        addReports(host, look, content, language, refresh);
+        LinearLayout help = look.group(content, language.choose("Help and updates", "ช่วยเหลือและอัปเดต", "Ayuda y actualizaciones"));
+        look.addRow(help, UpdateCheck.getSettingsTitle(host), UpdateCheck.getSettingsSummary(host),
+                () -> UpdateCheck.show(host, null), look.more(null));
+        look.addRow(help, language.choose("Source code and issues", "ซอร์สโค้ดและแจ้งปัญหา", "Código fuente e incidencias"),
+                PROJECT_URL.replaceFirst("^https://", ""),
+                () -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), language),
+                look.more(language.choose("QR code", "แสดง QR", "Código QR")));
+        showRestart(host, look, page, language);
+    }
+
+    // A new report and the queued, sent, failed and expired ones. Without a server only old ones, if there are any.
+    private static void addReports(Activity host, ReportLook look, LinearLayout content, AppLanguage.Language language, Runnable refresh) {
+        Context app = host.getApplicationContext();
         List<ReportStore.Entry> entries = ReportStore.entries(app);
-        if (!configured()) {
-            content.addView(views.paragraph(language.choose(
-                    "This build has no report server, so reports cannot be sent. Report the problem on GitHub with the link below.",
-                    "Build นี้ไม่ได้ตั้งค่าเซิร์ฟเวอร์รายงาน จึงส่งไม่ได้ แจ้งปัญหาที่ GitHub ตามลิงก์ด้านล่างแทน",
-                    "Esta compilación no tiene servidor de informes, así que no se pueden enviar. Informa del problema en GitHub con el enlace de abajo.")));
-        } else {
+        if (!configured() && entries.isEmpty()) return;
+        LinearLayout group = look.group(content, language.choose("Problem reports", "รายงานปัญหา", "Informes de problemas"));
+        if (configured()) {
             int queued = 0;
             for (ReportStore.Entry entry : entries) if (ReportStore.QUEUED.equals(entry.state)) queued++;
             boolean full = queued >= ReportStore.MAX_QUEUED;
             boolean crash = ReportStore.pendingCrash(app) != null;
-            TextView create = views.action(language.choose("New report" + (crash ? " (with the new crash)" : ""),
-                    "สร้างรายงานใหม่" + (crash ? " (รวม crash ใหม่)" : ""),
-                    "Informe nuevo" + (crash ? " (con el bloqueo nuevo)" : "")));
-            create.setEnabled(!full);
+            LinearLayout create = look.addRow(group, language.choose("New report" + (crash ? " (with the new crash)" : ""),
+                            "สร้างรายงานใหม่" + (crash ? " (รวม crash ใหม่)" : ""),
+                            "Informe nuevo" + (crash ? " (con el bloqueo nuevo)" : "")),
+                    full ? language.choose(ReportStore.MAX_QUEUED + " reports are waiting already. Delete a waiting one first.",
+                            "รอส่งครบ " + ReportStore.MAX_QUEUED + " รายงานแล้ว ลบรายงานที่รอส่งก่อน",
+                            "Ya hay " + ReportStore.MAX_QUEUED + " informes esperando envío. Borra uno primero.")
+                            : language.choose("Sends the app's logs to the patch developer. You see everything first and can delete it any time.",
+                            "ส่งบันทึกของแอปให้ผู้พัฒนาแพตช์ ดูทั้งหมดได้ก่อนส่ง ลบได้ทุกเมื่อ",
+                            "Envía los registros de la app al desarrollador del parche. Verás todo antes de enviarlo y puedes borrarlo cuando quieras."),
+                    full ? null : () -> startReport(host), look.more(null));
             create.setAlpha(full ? 0.5f : 1f);
-            create.setOnClickListener(view -> startReport(host));
-            content.addView(create);
-            content.addView(views.paragraph(language.choose(
-                    "Sends the app's logs to the patch developer. You see everything first and can delete it any time.",
-                    "ส่งบันทึกของแอปให้ผู้พัฒนาแพตช์ ดูทั้งหมดได้ก่อนส่ง ลบได้ทุกเมื่อ",
-                    "Envía los registros de la app al desarrollador del parche. Verás todo antes de enviarlo y puedes borrarlo cuando quieras.")));
-            if (full) {
-                content.addView(views.paragraph(language.choose(
-                        ReportStore.MAX_QUEUED + " reports are waiting already. Delete a waiting one first.",
-                        "รอส่งครบ " + ReportStore.MAX_QUEUED + " รายงานแล้ว ลบรายงานที่รอส่งก่อน",
-                        "Ya hay " + ReportStore.MAX_QUEUED + " informes esperando envío. Borra uno primero.")));
-            }
         }
         for (ReportStore.Entry entry : entries) {
-            LinearLayout row = views.horizontal();
-            row.setMinimumHeight(views.px(56));
-            row.setPadding(views.px(24), views.px(4), views.px(8), views.px(4));
-            LinearLayout texts = views.vertical();
-            TextView title = views.text(16, views.primary, ReportStore.SENT.equals(entry.state));
-            title.setText(stateText(entry, language));
-            TextView sub = views.text(13, views.secondary, false);
-            sub.setText(entryDetails(entry, language));
-            texts.addView(title);
-            texts.addView(sub);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            List<View> buttons = new ArrayList<>();
             if (ReportStore.SENT.equals(entry.state) && entry.id != null) {
                 // The QR code of this report's conversation page (a GitHub issue for an entry without a token), also
                 // after its status dialog was closed.
-                Button qr = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-                qr.setText(language.choose("QR code", "แสดง QR", "Código QR"));
-                qr.setOnClickListener(view -> showReportQr(host, entry, language));
-                row.addView(qr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                buttons.add(look.rowButton(language.choose("QR code", "แสดง QR", "Código QR"), ReportLook.TEXT, () -> showReportQr(host, entry, language)));
             }
-            Button delete = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-            delete.setText(language.choose("Delete", "ลบ", "Borrar"));
-            delete.setOnClickListener(view -> confirmDelete(host, entry, language, refresh));
-            row.addView(delete, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            content.addView(row);
+            buttons.add(look.rowButton(language.choose("Delete", "ลบ", "Borrar"), ReportLook.RED, () -> confirmDelete(host, entry, language, refresh)));
+            look.addRow(group, stateText(entry, language), entryDetails(entry, language), null, buttons.toArray(new View[0]));
         }
-        content.addView(views.divider());
-        addUpdateRow(host, views, content, language);
-        addGitHubRow(host, views, content, language);
-        addFeatures(host, views, content, language);
-    }
-
-    // The project's link, with a button for the QR code of a new issue.
-    private static void addGitHubRow(Activity host, Views views, LinearLayout content, AppLanguage.Language language) {
-        LinearLayout row = views.horizontal();
-        row.setMinimumHeight(views.px(56));
-        row.setPadding(views.px(24), views.px(4), views.px(8), views.px(4));
-        LinearLayout texts = views.vertical();
-        TextView title = views.text(16, views.primary, false);
-        title.setText(language.choose("Source code and issues", "ซอร์สโค้ดและแจ้งปัญหา", "Código fuente e incidencias"));
-        TextView link = views.text(13, views.secondary, false);
-        link.setText(PROJECT_URL.replaceFirst("^https://", ""));
-        texts.addView(title);
-        texts.addView(link);
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button qr = new Button(views.themed, null, android.R.attr.buttonBarButtonStyle);
-        qr.setText(language.choose("QR code", "แสดง QR", "Código QR"));
-        qr.setOnClickListener(view -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), language));
-        row.addView(qr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        row.setOnClickListener(view -> showGitHub(host, null, Utils.getPatchesReleaseVersion(), appVersion(host), language));
-        content.addView(row);
-    }
-
-    /** Whether a newer version is released (UpdateCheck): its status, and its dialog on a tap. */
-    private static void addUpdateRow(Activity host, Views views, LinearLayout content, AppLanguage.Language language) {
-        LinearLayout row = views.horizontal();
-        row.setMinimumHeight(views.px(56));
-        row.setPadding(views.px(24), views.px(4), views.px(24), views.px(4));
-        LinearLayout texts = views.vertical();
-        TextView title = views.text(16, views.primary, false);
-        title.setText(UpdateCheck.getSettingsTitle(host));
-        TextView status = views.text(13, views.secondary, false);
-        status.setText(UpdateCheck.getSettingsSummary(host));
-        texts.addView(title);
-        texts.addView(status);
-        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TypedValue ripple = new TypedValue();
-        if (views.themed.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
-            row.setBackgroundResource(ripple.resourceId);
-        }
-        row.setOnClickListener(view -> UpdateCheck.show(host, null));
-        content.addView(row);
     }
 
     /** "Patches 0.1.5 · Google Maps 26.11.300005.E", this build's: the report screen's subtitle. */
@@ -719,75 +666,63 @@ public final class ReportPatch {
         }
     }
 
-    // The feature switches. They apply when the app starts again, so the screen restarts it.
-    private static void addFeatures(Activity host, Views views, LinearLayout content, AppLanguage.Language language) {
-        content.addView(views.divider());
-        TextView heading = views.text(17, views.primary, true);
-        heading.setText(language.choose("Extra features", "ฟีเจอร์เสริม", "Funciones extra"));
-        heading.setPadding(views.px(24), views.px(8), views.px(24), 0);
-        content.addView(heading);
-        content.addView(views.paragraph(SafeMode.automatic()
-                ? language.choose("Safe mode has turned every feature off. Choose the ones to turn on, then restart the app. "
-                + "Two more crashes within 10 minutes bring safe mode back.",
-                "Safe mode ปิดทุกฟีเจอร์อยู่ เลือกฟีเจอร์ที่จะเปิด แล้วเริ่มแอปใหม่ ถ้าเด้งอีก 2 ครั้งใน 10 นาที safe mode จะกลับมา",
-                "El modo seguro ha desactivado todas las funciones. Elige las que quieras activar y reinicia la app. "
-                + "Dos bloqueos más en 10 minutos volverán a activar el modo seguro.")
-                : language.choose("Turn off a feature you suspect, then restart the app below.",
-                "ปิดฟีเจอร์ที่สงสัย แล้วกดเริ่มแอปใหม่ด้านล่าง",
-                "Desactiva una función que sospeches y reinicia la app abajo.")));
-        List<M3.Switch> switches = new ArrayList<>();
+    // The feature switches. They apply when Maps starts again, so the button at the top restarts it.
+    private static void addFeatures(Activity host, ReportLook look, ReportLook.Page page, LinearLayout content, AppLanguage.Language language) {
+        LinearLayout group = look.group(content, language.choose("Extra features", "ฟีเจอร์เสริม", "Funciones extra"));
         for (String feature : SafeMode.FEATURES) {
             if (!SafeMode.included(feature)) continue;
-            LinearLayout row = views.horizontal();
-            row.setMinimumHeight(views.px(56));
-            row.setPadding(views.px(24), views.px(4), views.px(16), views.px(4));
-            LinearLayout texts = views.vertical();
-            TextView title = views.text(16, views.primary, false);
-            title.setText(featureName(feature, language));
-            TextView sub = views.text(13, views.secondary, false);
-            sub.setText(language.choose("Off: ", "ปิด: ", "Desactivada: ") + featureOff(feature, language));
-            texts.addView(title);
-            texts.addView(sub);
-            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            M3.Switch toggle = views.toggle();
-            toggle.setTag(feature);
-            // In safe mode every feature is off, and the switches show that; the user turns on the ones to try.
-            Boolean pending = pendingSwitches.get(feature);
-            toggle.setChecked(pending != null ? pending : !SafeMode.automatic() && SafeMode.switchOn(feature));
-            toggle.setOnCheckedChangeListener((button, checked) -> pendingSwitches.put(feature, checked));
-            row.setOnClickListener(view -> toggle.toggle());
-            row.addView(toggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            content.addView(row);
-            switches.add(toggle);
+            String name = featureName(feature, language);
+            ReportLook.Toggle toggle = look.new Toggle(chosen(feature), name);
+            toggle.onChange(() -> {
+                pendingSwitches.put(feature, toggle.isOn());
+                showRestart(host, look, page, language);
+            });
+            look.addRow(group, name, language.choose("Off: ", "ปิด: ", "Desactivada: ") + featureOff(feature, language), toggle::flip, toggle);
         }
-        TextView allOn = views.action(language.choose("Select all features", "เลือกเปิดทุกฟีเจอร์", "Seleccionar todas las funciones"));
-        allOn.setOnClickListener(view -> {
-            for (M3.Switch toggle : switches) toggle.setChecked(true);
-        });
-        content.addView(allOn);
-        TextView restart = views.action(language.choose("Restart the app with these features", "เริ่มแอปใหม่ด้วยฟีเจอร์ที่เลือก",
-                "Reiniciar la app con estas funciones"));
-        restart.setOnClickListener(view -> {
-            Map<String, Boolean> chosen = new HashMap<>();
-            for (M3.Switch toggle : switches) chosen.put((String) toggle.getTag(), toggle.isChecked());
-            new M3.Builder(host)
-                    .setTitle(language.choose("Restart the app?", "เริ่มแอปใหม่?", "¿Reiniciar la app?"))
-                    .setMessage(language.choose("The app closes and opens again with the chosen features. Active navigation stops.",
-                            "แอปจะปิดแล้วเปิดใหม่ด้วยฟีเจอร์ที่เลือก การนำทางที่กำลังทำงานจะหยุด",
-                            "La app se cerrará y abrirá de nuevo con las funciones elegidas. La navegación activa se detendrá."))
-                    .setPositiveButton(language.choose("Restart", "เริ่มใหม่", "Reiniciar"), (dialog, which) -> {
-                        if (SafeMode.apply(host.getApplicationContext(), chosen)) {
-                            pendingSwitches.clear();
-                            SafeMode.restartMaps(host);
-                        } else {
-                            message(host, language.choose("The switches could not be saved. Try again.",
-                                    "บันทึกการตั้งค่าไม่ได้ ลองอีกครั้ง", "No se pudieron guardar los cambios. Inténtalo de nuevo."));
-                        }
-                    })
-                    .setNegativeButton(language.choose("Cancel", "ยกเลิก", "Cancelar"), null)
-                    .show();
-        });
-        content.addView(restart);
+        LinearLayout buttons = look.row();
+        buttons.setPadding(0, look.px(18), 0, 0);
+        buttons.addView(look.button(language.choose("Turn all on", "เปิดทั้งหมด", "Activar todas"), () -> {
+            for (String feature : SafeMode.FEATURES) if (SafeMode.included(feature)) pendingSwitches.put(feature, true);
+            refreshScreen();
+        }));
+        content.addView(buttons);
+    }
+
+    /** What a switch shows: the change not yet applied, else what is stored. In safe mode every feature is off. */
+    private static boolean chosen(String feature) {
+        Boolean pending = pendingSwitches.get(feature);
+        return pending != null ? pending : !SafeMode.automatic() && SafeMode.switchOn(feature);
+    }
+
+    // The button that applies the switches: always there, as it is also the way to restart Maps; blue while there is something to apply.
+    private static void showRestart(Activity host, ReportLook look, ReportLook.Page page, AppLanguage.Language language) {
+        page.action.removeAllViews();
+        boolean apply = SafeMode.automatic() || switchesChanged();
+        String label = apply ? language.choose("Restart Maps to apply", "เริ่ม Maps ใหม่เพื่อใช้งาน", "Reiniciar Maps para aplicar")
+                : language.choose("Restart Maps", "เริ่ม Maps ใหม่", "Reiniciar Maps");
+        Runnable ask = () -> confirmRestart(host, language);
+        page.action.addView(apply ? look.accentButton(label, ask) : look.button(label, ask));
+    }
+
+    private static void confirmRestart(Activity host, AppLanguage.Language language) {
+        Map<String, Boolean> chosen = new HashMap<>();
+        for (String feature : SafeMode.FEATURES) if (SafeMode.included(feature)) chosen.put(feature, chosen(feature));
+        new M3.Builder(host)
+                .setTitle(language.choose("Restart Maps?", "เริ่ม Maps ใหม่?", "¿Reiniciar Maps?"))
+                .setMessage(language.choose("Maps closes and opens again with the chosen features. Active navigation stops.",
+                        "Maps จะปิดแล้วเปิดใหม่ด้วยฟีเจอร์ที่เลือก การนำทางที่กำลังทำงานจะหยุด",
+                        "Maps se cerrará y abrirá de nuevo con las funciones elegidas. La navegación activa se detendrá."))
+                .setPositiveButton(language.choose("Restart", "เริ่มใหม่", "Reiniciar"), (dialog, which) -> {
+                    if (SafeMode.apply(host.getApplicationContext(), chosen)) {
+                        pendingSwitches.clear();
+                        SafeMode.restartMaps(host);
+                    } else {
+                        message(host, language.choose("The switches could not be saved. Try again.",
+                                "บันทึกการตั้งค่าไม่ได้ ลองอีกครั้ง", "No se pudieron guardar los cambios. Inténtalo de nuevo."));
+                    }
+                })
+                .setNegativeButton(language.choose("Cancel", "ยกเลิก", "Cancelar"), null)
+                .show();
     }
 
     private static String featureName(String feature, AppLanguage.Language language) {

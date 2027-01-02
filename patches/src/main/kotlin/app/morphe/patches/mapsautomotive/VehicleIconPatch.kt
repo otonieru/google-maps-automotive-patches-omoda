@@ -50,6 +50,8 @@ import java.util.logging.Logger
 // - keeps the model still. Google's poses (standing, driving, turning) are animations of one second: the body goes up and
 //   down without end and Maps draws the map again for it, also when parked. Without the clock that Maps gives a new model,
 //   it shows the first picture of each pose, with the front wheels turned in a turn;
+// - sizes the model (fork): Maps multiplies the list's size by the density and by a factor for zoom and tilt, which ends at
+//   zoom 16. VehicleIcon.zoomFactor goes on, and VehicleIcon.density has the display size chosen in Settings;
 // - adds the "Vehicle icon" row to Maps' Settings.
 // Required: a missing anchor, an ambiguity or an unknown layout fails the patch.
 
@@ -86,6 +88,8 @@ val vehicleIconPatch = bytecodePatch(
         requireExtensionMethod(VEHICLE_ICON, "loadFailed", listOf(THROWABLE), "V")
         requireExtensionMethod(VEHICLE_ICON, "readFailed", listOf(THROWABLE), "V")
         requireExtensionMethod(VEHICLE_ICON, "read", listOf(OBJECT, OBJECT), "V")
+        requireExtensionMethod(VEHICLE_ICON, "zoomFactor", listOf("F", "F", "F", "F", "F"), "F")
+        requireExtensionMethod(VEHICLE_ICON, "density", listOf("Landroid/util/DisplayMetrics;"), "F")
         requireExtensionMethod(VEHICLE_ICON, "getSettingsTitle", listOf("Landroid/content/Context;"), STRING)
         requireExtensionMethod(VEHICLE_ICON, "getSettingsSummary", listOf("Landroid/content/Context;"), STRING)
         requireExtensionMethod(
@@ -99,6 +103,7 @@ val vehicleIconPatch = bytecodePatch(
         val newForm = newFormWrite(store)
         val loader = iconLoader(displayer)
         val clock = iconClock(loader)
+        val size = iconSize()
 
         passFlagReads("Vehicle icon", mapOf(displayer.switch to "$VEHICLE_ICON->flag"))
         mutableClassDefBy(store.old).methods.apply {
@@ -109,6 +114,7 @@ val vehicleIconPatch = bytecodePatch(
         addController(displayer, store)
         hookLoader(loader)
         mutableMethodOf(clock.method).replaceInstruction(clock.index, "nop")
+        hookSize(size)
         IncludedFeatures.features += "vehicle_icon"
         IncludedFeatures.settingsRows += VEHICLE_ICON
         vehicleIconLogger.info(
@@ -116,7 +122,7 @@ val vehicleIconPatch = bytecodePatch(
                 "(${store.old.type}, ${store.new.type}), travel mode ${store.mode}, loader ${loader.download}, " +
                 "failure ${loader.failure} at ${loader.failureAt}, model ${loader.read} at ${loader.readFailureAt}, " +
                 "used by ${loader.use} at ${loader.useAt}, shown ${loader.shown} case ${loader.shownCase}, " +
-                "clock of ${clock.model} given in ${clock.method} at ${clock.index}",
+                "clock of ${clock.model} given in ${clock.method} at ${clock.index}, size in ${size.method} at ${size.density}, ${size.zoom}",
         )
     }
 }
@@ -614,6 +620,45 @@ private fun BytecodePatchContext.iconClock(loader: IconLoader): IconClock {
     val (method, index) = calls.singleOrNull() ?: noIcon("expected one call of $set, found $calls")
     if (method.iconCode()[index].opcode != Opcode.INVOKE_INTERFACE) noIcon("unexpected call of $set in $method at $index")
     return IconClock(model.type, method, index)
+}
+
+/** Where the displayer of the model reads the density (an iget at [density]) and asks for its two factors (calls at [zoom]). */
+private class IconSize(val method: Method, val density: Int, val zoom: List<Int>)
+
+private fun BytecodePatchContext.iconSize(): IconSize {
+    val floats = List(5) { "F" }
+    fun Instruction.factor() = iconCall()?.takeIf { opcode == Opcode.INVOKE_STATIC && it.returnType == "F" && it.takes() == floats }
+    val found = mutableListOf<IconSize>()
+    classDefForEach { classDef ->
+        if (classDef.type.startsWith("Lapp/morphe/extension/")) return@classDefForEach
+        classDef.methods.forEach { method ->
+            val code = method.iconCode()
+            code.forEachIndexed { index, instruction ->
+                if (instruction.opcode != Opcode.IGET || instruction.iconField()?.iconKey() != "Landroid/util/DisplayMetrics;->density:F") return@forEachIndexed
+                // The two cases of the factor follow, then the product with the density, which goes to the model with the list's size.
+                val calls = (index + 1 until code.size).filter { code[it].factor() != null }.take(2)
+                if (calls.size < 2 || calls[1] - index > 30 || code[calls[0]].factor() != code[calls[1]].factor()) return@forEachIndexed
+                val product = code.getOrNull(calls[1] + 2) ?: return@forEachIndexed
+                val result = code[calls[1] + 1].iconRegisters().first()
+                if (product.opcode == Opcode.MUL_FLOAT_2ADDR && product.iconRegisters() == listOf(instruction.iconRegisters().first(), result)) {
+                    found += IconSize(method, index, calls)
+                }
+            }
+        }
+    }
+    return found.singleOrNull() ?: noIcon("expected one place for the model's size, found ${found.map { it.method }}")
+}
+
+private fun BytecodePatchContext.hookSize(size: IconSize) {
+    mutableMethodOf(size.method).apply {
+        size.zoom.forEach { index ->
+            val registers = getInstruction(index).iconRegisters().joinToString { "v$it" }
+            replaceInstruction(index, "invoke-static { $registers }, $VEHICLE_ICON->zoomFactor(FFFFF)F")
+        }
+        val (density, metrics) = getInstruction(size.density).iconRegisters()
+        replaceInstruction(size.density, "invoke-static { v$metrics }, $VEHICLE_ICON->density(Landroid/util/DisplayMetrics;)F")
+        addInstructions(size.density + 1, "move-result v$density")
+    }
 }
 
 /** The handlers of [type] in [method], as indices in [code]. */

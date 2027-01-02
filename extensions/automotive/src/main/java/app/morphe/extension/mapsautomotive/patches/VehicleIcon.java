@@ -3,6 +3,9 @@ package app.morphe.extension.mapsautomotive.patches;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Resources;
+import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.widget.TextView;
 
@@ -11,6 +14,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -107,6 +111,16 @@ public final class VehicleIcon {
     private static volatile Choice chosen;
     /** Google's own switch at Maps' last read, null before it. */
     private static volatile Boolean mapsFlag;
+    /** What the first map of this process was told: Maps keeps it, so an icon needs a restart when it was false. Null before. */
+    private static volatile Boolean firstAnswer;
+    /** Where the icon was chosen, while its model is made or downloaded and Maps then has to restart. Main thread. */
+    private static WeakReference<Activity> restartHost;
+    private static long restartAskedAt;
+    private static final long RESTART_ASK_MS = 90_000, RESTART_ASK_DELAY_MS = 2_500;
+    /** Above this zoom Maps keeps the icon's size; here it grows on, by this much for each zoom level, up to MOST_GROWTH. */
+    private static final float GROWS_FROM = 16f, GROWTH = 0.2f, MOST_GROWTH = 1.6f;
+    /** The display size chosen in Settings for an app context that does not have it; 0 when there is none. */
+    private static volatile int chosenDpi = -1;
     /** Whether Maps was let to show an icon in this process. */
     private static volatile boolean used;
     /** Why Maps gave up since the last start of a map: loading the list or the model, and making the model from the file. */
@@ -122,6 +136,12 @@ public final class VehicleIcon {
 
     /** Injection point: Google's switch for the vehicle icon, [maps] is its value. */
     public static boolean flag(boolean maps) {
+        boolean answer = answer(maps);
+        if (firstAnswer == null) firstAnswer = answer;
+        return answer;
+    }
+
+    private static boolean answer(boolean maps) {
         mapsFlag = maps;
         try {
             if (!SafeMode.on(SafeMode.VEHICLE_ICON)) return maps;
@@ -156,6 +176,35 @@ public final class VehicleIcon {
         } catch (Throwable error) {
             ReportLog.w(TAG, "Maps' icon not set", error);
         }
+    }
+
+    /**
+     * Injection point, in place of Maps' own: the icon's size for the map's [zoom] and [tilt] (degrees). Maps goes from
+     * [far] tilted or [flatFar] flat at zoom 12 to 1 or [flatNear] at zoom 16 and stays there. Called for every frame.
+     */
+    public static float zoomFactor(float zoom, float tilt, float far, float flatFar, float flatNear) {
+        float near = (Math.max(12f, Math.min(zoom, 16f)) - 12f) / 4f;
+        float tilted = far + (1f - far) * near, flat = flatFar + (flatNear - flatFar) * near;
+        float size = flat + (tilted - flat) * (Math.max(0f, Math.min(tilt, 55f)) / 55f);
+        return zoom > GROWS_FROM ? size * Math.min(MOST_GROWTH, 1f + (zoom - GROWS_FROM) * GROWTH) : size;
+    }
+
+    /** Injection point: the density for the icon. The display size from Settings counts, also where Maps uses the system's. */
+    public static float density(DisplayMetrics metrics) {
+        try {
+            int chosen = chosenDpi;
+            if (chosen < 0) {
+                Context context = Utils.getContext();
+                chosen = SafeMode.on(SafeMode.UI_DENSITY) ? Math.max(0, UiDensityPatch.getTargetDensityDpi(context)) : 0;
+                chosenDpi = chosen;
+                ReportLog.i(TAG, "icon density " + metrics.densityDpi + " dpi, display size " + (chosen > 0 ? chosen + " dpi" : "the system's"));
+            }
+            if (chosen > 0 && metrics.densityDpi == Resources.getSystem().getConfiguration().densityDpi) return chosen / 160f;
+        } catch (Throwable error) {
+            chosenDpi = 0;
+            ReportLog.w(TAG, "display size not read for the icon", error);
+        }
+        return metrics.density;
     }
 
     /** Injection point: a map stops. */
@@ -216,7 +265,10 @@ public final class VehicleIcon {
     /** The model is there, or it is time to try again: the running maps start again. Main thread. */
     static void modelsReady() {
         Context context = Utils.getContext();
-        if (wanted(context) && VehicleModels.ready(context)) refresh();
+        if (wanted(context) && VehicleModels.ready(context)) {
+            refresh();
+            askRestart();
+        }
     }
 
     static Choice choice(Context context) {
@@ -350,8 +402,13 @@ public final class VehicleIcon {
         noModels.set(0);
         ReportLog.i(TAG, "vehicle icon set to " + name(choice.icon) + " (saved " + saved + ")");
         // Without the model the maps start again when it is there.
+        restartHost = needsRestart(activity) ? new WeakReference<>(activity) : null;
+        restartAskedAt = SystemClock.elapsedRealtime();
         if (wanted(activity) && !VehicleModels.ready(activity)) VehicleModels.prepare(activity.getApplicationContext());
-        else if (SafeMode.on(SafeMode.VEHICLE_ICON)) refresh();
+        else if (SafeMode.on(SafeMode.VEHICLE_ICON)) {
+            refresh();
+            askRestart();
+        }
         // Maps keeps its Settings screen, so the row's subtitle is changed in place.
         String now = getSettingsSummary(activity);
         View title = PositionArrow.findText(container != null ? container : activity.getWindow().getDecorView(), getSettingsTitle(activity));
@@ -361,6 +418,36 @@ public final class VehicleIcon {
             subtitle[0] = now;
         }
         ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
+    }
+
+    // Maps reads its switch for icons once, at its start: the first icon after the arrow shows only after a restart.
+    private static boolean needsRestart(Context context) {
+        return wanted(context) && !Boolean.TRUE.equals(firstAnswer);
+    }
+
+    /** Once the model is there: Maps gets a moment to show it without a restart first. Main thread. */
+    private static void askRestart() {
+        WeakReference<Activity> host = restartHost;
+        restartHost = null;
+        if (host != null) Utils.runOnMainThreadDelayed(() -> askRestart(host.get()), RESTART_ASK_DELAY_MS);
+    }
+
+    // Only soon after the choice: later the driver is busy with something else.
+    private static void askRestart(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !needsRestart(activity)
+                || SystemClock.elapsedRealtime() - restartAskedAt > RESTART_ASK_MS || shown()) return;
+        AppLanguage.Language language = UiDensityPatch.language(activity);
+        new M3.Builder(activity)
+                .setTitle(language.choose("Restart Maps?", "เริ่ม Maps ใหม่?", "¿Reiniciar Maps?"))
+                .setMessage(language.choose("Maps needs one restart to show the vehicle icon. Active navigation stops.",
+                        "ต้องเริ่ม Maps ใหม่หนึ่งครั้งเพื่อแสดงไอคอนรถ การนำทางที่กำลังทำงานจะหยุด",
+                        "Maps necesita un reinicio para mostrar el icono. La navegación activa se detendrá."))
+                .setPositiveButton(language.choose("Restart", "เริ่มใหม่", "Reiniciar"), (dialog, which) -> {
+                    ReportLog.i(TAG, "restarting for the vehicle icon");
+                    Utils.restartApp(activity);
+                })
+                .setNegativeButton(language.choose("Later", "ภายหลัง", "Más tarde"), null)
+                .show();
     }
 
     // The subtitle in the row of [title]: "Car" or "Arrow" alone could be another row's text.
@@ -398,6 +485,7 @@ public final class VehicleIcon {
                 .put("chosen", name(choice(context).icon))
                 .put("maps_flag", mapsFlag != null ? mapsFlag : JSONObject.NULL)
                 .put("used", used)
+                .put("first_answer", firstAnswer != null ? firstAnswer : JSONObject.NULL)
                 .put("step", step(context, maps.length() > 0, shown))
                 .put("load_error", loadError != null ? loadError : JSONObject.NULL)
                 .put("read_error", readError != null ? readError : JSONObject.NULL)
@@ -405,6 +493,17 @@ public final class VehicleIcon {
                 .put("no_models", noModels.get())
                 .put("models", VehicleModels.report(context))
                 .put("maps", maps);
+    }
+
+    private static boolean shown() {
+        for (Controller controller : controllers()) {
+            try {
+                if (String.valueOf(controller.morpheMarker()).contains(MODEL_MARKER)) return true;
+            } catch (Throwable error) {
+                ReportLog.w(TAG, "a map's marker was not read", error);
+            }
+        }
+        return false;
     }
 
     /** The first step that is not done, or that the model is on the map. */
