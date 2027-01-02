@@ -6,6 +6,8 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+# [2.0.0](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.12...v2.0.0) (2027-01-02)
+
 ### Features
 
 * **Google Maps 26.11.300005.E:** these patches now work on this version, and only on it. Use release 1.1.12 for 26.03.020003.E. Google made 26.11 for Android 12L; the changes that let it run on Android 10 come from the original project (0.3.3), which tested them on an Android 10 BYD. Not tested on an Omoda yet.
