@@ -10,9 +10,9 @@ final class CarPaint {
     private CarPaint() {
     }
 
-    /** Gives the paint in [pixels] (0xAARRGGBB) the color [rgb]; the rest stays. */
-    static void paint(int[] pixels, int rgb) {
-        float red = (rgb >> 16 & 0xFF) / 255f, green = (rgb >> 8 & 0xFF) / 255f, blue = (rgb & 0xFF) / 255f;
+    /** Gives the paint in [pixels] (0xAARRGGBB) the color [rgb], [light] times as bright; the rest stays. */
+    static void paint(int[] pixels, int rgb, float light) {
+        float red = (rgb >> 16 & 0xFF) / 255f * light, green = (rgb >> 8 & 0xFF) / 255f * light, blue = (rgb & 0xFF) / 255f * light;
         for (int i = 0; i < pixels.length; i++) {
             int pixel = pixels[i];
             float r = pixel >> 16 & 0xFF, g = pixel >> 8 & 0xFF, b = pixel & 0xFF;
@@ -42,7 +42,7 @@ final class CarPaint {
     }
 
     private static int mix(float value, float color, float much) {
-        return Math.round(value * (1 - much + color * much));
+        return Math.min(255, Math.round(value * (1 - much + color * much)));
     }
 
     /** 0 below [from], 1 above [to], smooth between. */

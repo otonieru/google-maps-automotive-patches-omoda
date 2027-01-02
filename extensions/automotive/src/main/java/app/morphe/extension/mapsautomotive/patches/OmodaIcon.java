@@ -18,16 +18,18 @@ final class OmodaIcon {
     private static final String MODEL = "/system/etc/avmdata/car/car.glb";
     private static final long LEAST_BYTES = 64 * 1024, MOST_BYTES = 24 * 1024 * 1024;
     /** In the file name on the head unit: a new number makes the icons anew after a change in how they are made. */
-    private static final int MADE = 1;
+    private static final int MADE = 2;
     /** The texture's side: about twice the icon's size, since Maps does not smooth a texture that it shrinks further. */
     private static final int TEXTURE = 512, QUALITY = 90;
+    /** The model's own paint is a light grey: white needs it brighter. */
+    private static final float WHITER = 1.25f;
 
     private OmodaIcon() {
     }
 
-    /** A color of the car. */
+    /** A color of the car, lighter than the real paint: the map is small and often dark. */
     enum Color {
-        BLUE(0x2B5FB3), BLACK(0x31353B), WHITE(0xFFFFFF), RED(0xB5201F), DARK_GREY(0x6A7077), TEAL_GREEN(0x2C7A74);
+        BLUE(0x6FA3F5), BLACK(0x646C77), WHITE(0xFFFFFF), RED(0xF55C57), DARK_GREY(0xA9B0B8), TEAL_GREEN(0x5FC4BA);
 
         final int rgb;
         final String id;
@@ -102,7 +104,7 @@ final class OmodaIcon {
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
         bitmap.recycle();
         int[] small = CarPaint.shrink(pixels, width, height, TEXTURE);
-        CarPaint.paint(small, rgb);
+        CarPaint.paint(small, rgb, rgb == Color.WHITE.rgb ? WHITER : 1);
         Bitmap painted = Bitmap.createBitmap(small, TEXTURE, TEXTURE, Bitmap.Config.ARGB_8888);
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024);
