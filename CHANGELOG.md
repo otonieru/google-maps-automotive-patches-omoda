@@ -6,6 +6,17 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+### Features
+
+* **Vehicle icon** (new patch, off by default): a 3D car on the map instead of the arrow. Choose it in Maps' Settings, *Vehicle icon*: the Omoda in blue, black, white, red, dark grey or teal green, or Google's Car, SUV or Truck. The arrow stays the default, and comes back when an icon can't be shown.
+* **The Omoda comes from your own head unit:** its firmware has a 3D model of the car for the camera view, and Maps makes the icon from that file once for each color. Nothing of it is in this download. A head unit without the file does not list the Omoda colors.
+* **Vehicle icon, size:** the Omoda is 18% larger than in the first test. The icon follows Maps' *Display size*, and keeps growing when you zoom in close, where Maps stopped at a fixed size. After the first choice Maps asks for the one restart it needs.
+* **Report Maps** has lines about the vehicle icon: whether the file was found, and how far the icon got.
+
+### Bug Fixes
+
+* **Report screen:** it has MyLauncher's look again and keeps clear of its dock, its music card and the factory bar. That was lost in 2.0.0. *Restart Maps* is now always at the top right.
+
 # [2.0.0](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v1.1.12...v2.0.0) (2027-01-02)
 
 ### Features

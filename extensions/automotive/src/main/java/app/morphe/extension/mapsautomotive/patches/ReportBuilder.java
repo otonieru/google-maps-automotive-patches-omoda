@@ -469,6 +469,7 @@ final class ReportBuilder {
                 .put("oem_settings", SpeedLimits.oemSettings(context))
                 .put("cluster_satellite", ClusterSatellite.report())
                 .put("zoom_buttons", SafeMode.included(SafeMode.ZOOM_BUTTONS) ? ZoomButtons.report(context) : JSONObject.NULL)
+                .put("vehicle_icon", SafeMode.included(SafeMode.VEHICLE_ICON) ? VehicleIcon.report(context) : JSONObject.NULL)
                 .put("traffic_delay", SafeMode.included(SafeMode.TRAFFIC_DELAY) ? TrafficDelay.report(context) : JSONObject.NULL)
                 .put("navigation_speech", SafeMode.included(SafeMode.NAVIGATION_SPEECH) ? NavigationSpeech.report() : JSONObject.NULL)
                 .put("smooth_arrow", SafeMode.included(SafeMode.SMOOTH_ARROW) ? SmoothArrow.report(context) : JSONObject.NULL)
