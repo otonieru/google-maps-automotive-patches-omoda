@@ -30,7 +30,7 @@ import java.util.logging.Logger
 // The flag: Maps' map-layer enums (TRAFFIC, SATELLITE, TERRAIN, THREE_DIMENSIONAL, ...) give the 3D
 // layer constants; the layer rules read one boolean field and, when it is true, add the 3D layer at
 // once (one such method in Maps). The cluster screen's only boolean read must be the same field. Every
-// read of the field (9 in 120003.E) needs a straight-line point after it.
+// read of the field needs a straight-line point after it.
 // Required: a missing anchor, an ambiguity, another number of reads or an unknown layout fails the patch.
 
 private const val BUILDINGS_3D_CLASS = "Lapp/morphe/extension/mapsautomotive/patches/Buildings3d;"
@@ -38,11 +38,9 @@ private val LAYER_NAMES = setOf("TRAFFIC", "SATELLITE", "TERRAIN", "THREE_DIMENS
 private const val LAYER_3D = "THREE_DIMENSIONAL"
 // The cluster screen reads the flag once in onStart; a second anchor for the same field.
 private const val CLUSTER_ACTIVITY = "Lcom/google/android/apps/gmm/car/embedded/auxiliarymap/EmbeddedClusterActivity;"
-// The reads of the flag: 9 in 26.10.120003.E (map setup (2), renderer (2), layer rules, render config,
-// the layer row, the cluster screen and one more map class); 10 in 26.03.020003.E (API 29, the Omoda's
-// build), which has one more map class reading it. Every read gets the same pass-through, so the count
-// is only a guard against a build that uses the flag in a new way.
-private val FLAG_READS = setOf(9, 10)
+// The reads of the flag in 300005.E: map setup (2), renderer (2), layer rules, render config, the
+// layer row (also the map controller's "is3dBuildingsAllowed"), the cluster screen, one more map class and Maps' record of the map's settings for Google.
+private const val FLAG_READS = 10
 // The layer row's title, so the user can turn the buildings off again in Maps.
 private const val LAYER_ROW_TITLE = "CAR_DRAWER_3D_BUILDINGS"
 private val buildingsLogger = Logger.getLogger("app.morphe.patches.mapsautomotive.Buildings3dPatch")
@@ -59,9 +57,7 @@ val buildings3dPatch = bytecodePatch(
 
     execute {
         useBuildings3d()
-        // The cluster map's 3D override has no anchor in the 26.03 (API 29) build: skipped there with a log,
-        // like the core patch's cluster satellite step. The main map's 3D buildings still apply.
-        optionalOnApi29("cluster 3D layer") { useSaved3dLayerOnCluster() }
+        useSaved3dLayerOnCluster()
         IncludedFeatures.features += "buildings_3d"
     }
 }
@@ -183,8 +179,8 @@ private fun BytecodePatchContext.passFlagReads(flag: FieldReference) {
             }
         }
     }
-    if (reads.size !in FLAG_READS) {
-        throw PatchException("Expected ${FLAG_READS.joinToString(" or ")} reads of the 3D buildings flag ${flag.key()}, found ${reads.size}: ${reads.map { it.first }}")
+    if (reads.size != FLAG_READS) {
+        throw PatchException("Expected $FLAG_READS reads of the 3D buildings flag ${flag.key()}, found ${reads.size}: ${reads.map { it.first }}")
     }
     // Last read first, so the indices of the earlier reads in the same method stay valid.
     reads.groupBy({ it.first }, { it.second }).forEach { (site, indices) ->

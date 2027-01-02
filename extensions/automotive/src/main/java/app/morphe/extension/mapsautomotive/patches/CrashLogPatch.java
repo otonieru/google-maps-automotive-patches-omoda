@@ -33,7 +33,7 @@
  * after writing the file it records the crash for safe mode, posts a notification that opens the
  * problem report, and the file names the features that were running.
  * Maps Car 0.1.1: the private copy also holds the crashing process's warning and error lines
- * from logcat (ReportLogcat); the header names the BYD model, firmware, screen and locale; native
+ * from logcat (ReportLogcat); the header names the firmware, screen and locale; native
  * crashes found later in the crash log get a file of their own (NativeCrashes).
  */
 
@@ -98,7 +98,6 @@ public final class CrashLogPatch {
     private static final String CRASH_LOG_SUB_FOLDER = "Morphe";
 
     private static final String MANAGER_PACKAGE_NAME = "app.morphe.manager";
-    private static final String MICROG_PACKAGE_NAME = "app.revanced.android.gms";
 
     /**
      * How long to keep the crashed process alive so the toast can be seen.
@@ -351,7 +350,7 @@ public final class CrashLogPatch {
                 + "App: " + context.getPackageName() + " " + getInstalledVersion(context, context.getPackageName()) + "\n"
                 + "Patches: " + Utils.getPatchesReleaseVersion() + "\n"
                 + "Manager: " + getInstalledVersion(context, MANAGER_PACKAGE_NAME) + "\n"
-                + "MicroG: " + getInstalledVersion(context, MICROG_PACKAGE_NAME) + "\n"
+                + "MicroG: " + getInstalledVersion(context, MicroG.PACKAGE) + "\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")\n"
                 + "Android: " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), build " + Build.DISPLAY + "\n"
                 + "ABIs: " + Arrays.toString(Build.SUPPORTED_ABIS) + "\n"

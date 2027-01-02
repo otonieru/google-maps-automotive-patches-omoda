@@ -39,7 +39,7 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Builds a problem report, schema 1: the app, MicroG-RE, the device (with its page size and car
- * platform from 0.1.2), the window state (from the main process), safe mode
+ * platform from 0.1.2), window state (from the main process), safe mode
  * and the feature switches, Maps Car's own logs of the last 3 days with the main process's logcat
  * warnings and errors ({@link StartLogcat}, from 0.1.2), up to three different crash files (with their
  * process's logcat warnings and errors from 0.1.1), an index of all crashes, on Android 11 and newer
@@ -52,7 +52,7 @@ import app.morphe.extension.shared.Utils;
  * Maps' push token store and Android's power and network services.
  */
 final class ReportBuilder {
-    static final int SCHEMA = 1, CONSENT_TEXT_VERSION = 9, MAX_COMMENT_CHARS = 2000;
+    static final int SCHEMA = 1, CONSENT_TEXT_VERSION = 13, MAX_COMMENT_CHARS = 2000;
     /** The main process's last battery and window state is saved at most this often, unless asked for at once. */
     private static final long SNAPSHOT_EVERY_MS = 60 * 1000;
     private static long snapshotAt;
@@ -65,19 +65,18 @@ final class ReportBuilder {
     // A cut crash file: its start and end with "\n…\n" between, 49,152 characters in all.
     private static final int CRASH_MAX_CHARS = 48 * 1024, CRASH_HEAD_CHARS = 40 * 1024,
             CRASH_TAIL_CHARS = CRASH_MAX_CHARS - CRASH_HEAD_CHARS - 3;
-    /** Room kept for the comment (2,000 characters, about 6 KB in non-Latin scripts) and the consent. */
+    /** Room kept for the comment (2,000 characters, about 6 KB in Thai) and the consent. */
     private static final int COMMENT_RESERVE_BYTES = 8 * 1024;
     private static final long LOG_WINDOW_MS = 3 * ReportStore.DAY_MS;
-    private static final String PROVIDER_PACKAGE = "app.revanced.android.gms";
     /**
-     * Apps that may get in the way: stock Maps, phone Patched Maps, the prior-art AAOS build and Google
-     * Play services. Android 11+ hides them unless declared: Maps' manifest declares stock Maps and Play
-     * services, the patch adds the other two (from 0.1.3), so null means not installed.
+     * Apps that may get in the way: stock Maps, phone Patched Maps, the prior-art AAOS build, MicroG-RE 7 and
+     * Google Play services. Android 11+ hides them unless declared: Maps' manifest declares stock Maps and Play
+     * services, the patch adds the others, so null means not installed.
      * Google Play services' name is joined at run time: the patch rewrites that exact string everywhere
      * in the APK to MicroG-RE's package (a literal would report MicroG-RE under this name).
      */
     private static final String[] OTHER_PACKAGES = {"com.google.android.apps.maps", "app.morphe.android.apps.maps",
-            "com.google.android.apps.maps.automotive", String.join(".", "com", "google", "android", "gms")};
+            "com.google.android.apps.maps.automotive", MicroG.OLD_PACKAGE, String.join(".", "com", "google", "android", "gms")};
 
     private ReportBuilder() {
     }
@@ -131,6 +130,8 @@ final class ReportBuilder {
                 .put("setup", setup(context))
                 .put("push", ReportDiagnostics.push(context))
                 .put("network", ReportDiagnostics.network(context))
+                // Read now in whichever process builds the report: the last GPS fix's age, never its position.
+                .put("gps", gpsFix(context))
                 .put("ui", reportProcess ? fromSnapshot(snapshot, "ui") : ui(context, screen))
                 .put("safe_mode", SafeMode.report(context))
                 .put("logs", logs(context))
@@ -149,7 +150,7 @@ final class ReportBuilder {
      * The body to queue: the draft with the redacted comment, the consent (now) and the redaction
      * counts. Null when it cannot fit without the comment or every crash.
      */
-    static byte[] finish(Draft draft, String comment, boolean indo) throws JSONException {
+    static byte[] finish(Draft draft, String comment, AppLanguage.Language language) throws JSONException {
         JSONObject report = draft.report;
         String text = comment == null ? "" : comment.trim();
         if (text.codePointCount(0, text.length()) > MAX_COMMENT_CHARS) {
@@ -158,7 +159,7 @@ final class ReportBuilder {
         report.put("comment", text.isEmpty() ? JSONObject.NULL : draft.redactor.redact(text));
         report.put("consent", new JSONObject()
                 .put("text_version", CONSENT_TEXT_VERSION)
-                .put("language", indo ? "id" : "en")
+                .put("language", language.code())
                 .put("accepted_at", formatUtc(System.currentTimeMillis())));
         JSONObject counts = new JSONObject();
         for (Map.Entry<String, Integer> count : draft.redactor.counts().entrySet()) {
@@ -243,6 +244,14 @@ final class ReportBuilder {
         }
     }
 
+    private static Object gpsFix(Context context) {
+        try {
+            return GpsFix.reportFix(context);
+        } catch (JSONException | RuntimeException error) {
+            return JSONObject.NULL;
+        }
+    }
+
     // A section of the main process's snapshot with its age, or null.
     private static Object fromSnapshot(JSONObject snapshot, String name) throws JSONException {
         JSONObject section = snapshot != null ? snapshot.optJSONObject(name) : null;
@@ -267,15 +276,26 @@ final class ReportBuilder {
     }
 
     private static JSONObject provider(Context context) throws JSONException {
-        PackageInfo info = packageInfo(context, PROVIDER_PACKAGE);
-        JSONObject provider = new JSONObject().put("package", PROVIDER_PACKAGE).put("installed", info != null);
+        PackageInfo info = packageInfo(context, MicroG.PACKAGE);
+        JSONObject provider = new JSONObject().put("package", MicroG.PACKAGE).put("installed", info != null);
         if (info != null) {
             provider.put("version_name", orNull(info.versionName))
                     .put("version_code", info.getLongVersionCode())
                     .put("signer_sha256_16", orNull(CrashLogPatch.getSignatureHash(info.signatures)))
-                    .put("battery_optimization_exempt", ReportDiagnostics.batteryOptimizationExempt(context, PROVIDER_PACKAGE));
+                    .put("battery_optimization_exempt", ReportDiagnostics.batteryOptimizationExempt(context, MicroG.PACKAGE))
+                    .put("whitelist_reminder", MicroGReminders.report(context))
+                    .put("microg_notice", microgNotice(context));
         }
         return provider;
+    }
+
+    /** The report server's MicroG-RE notice as the app holds it (MicroGNotice); null when unreadable. */
+    private static Object microgNotice(Context context) {
+        try {
+            return MicroGNotice.report(UpdateCheck.read(context), MicroGNotice.installedVersion(context));
+        } catch (JSONException | RuntimeException error) {
+            return JSONObject.NULL;
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -344,10 +364,12 @@ final class ReportBuilder {
     }
 
     /**
-     * The car platform, for the head unit: the automotive feature (Android
+     * The car platform, for head units other than the tested BYD: the automotive feature (Android
      * Automotive), whether Android Automotive's car library and the TS car adapter (the vehicle SDK of
      * DiLink 5) load in this app, the system's shared libraries by name, and the user this app runs as
-     * (Android Automotive keeps apps out of user 0, the system user; DiLink runs them there).
+     * (Android Automotive keeps apps out of user 0, the system user; DiLink runs them there). The feature is read as
+     * the system declares it. car_api: whether Maps gets android.car (ApiCompat.canCreateCar); ecarx: ECARX's car
+     * layer (Geely, Lynk & Co).
      */
     private static JSONObject platform(Context context) throws JSONException {
         PackageManager packages = context.getPackageManager();
@@ -362,8 +384,10 @@ final class ReportBuilder {
             // Left empty.
         }
         return new JSONObject()
-                .put("automotive", packages.hasSystemFeature("android.hardware.type.automotive"))
+                .put("automotive", packages.hasSystemFeature("android.hardware.type.automotive", 0))
                 .put("android_car", loads(context, "android.car.Car"))
+                .put("car_api", ApiCompat.carApiAvailable())
+                .put("ecarx", loads(context, ApiCompat.ECARX_CAR_LAYER))
                 .put("ts_car_adapter", loads(context, "com.ts.lib.caradapter.CarAdapterManager"))
                 .put("shared_libraries", libraries)
                 .put("user_id", Process.myUid() / PER_USER_RANGE)
@@ -419,7 +443,9 @@ final class ReportBuilder {
     }
 
     private static JSONObject ui(Context context, Screen screen) throws JSONException {
-        int width = WindowRefreshPatch.decorWidth, height = WindowRefreshPatch.decorHeight, measured = ApiCompat.lastWindowBoundsWidth;
+        int width = WindowRefreshPatch.decorWidth, height = WindowRefreshPatch.decorHeight;
+        Display mapsDisplay = WindowRefreshPatch.windowDisplay();
+        int measured = mapsDisplay != null ? ApiCompat.lastWindowBoundsWidth(mapsDisplay.getDisplayId()) : ApiCompat.lastWindowBoundsWidth;
         Boolean multiWindow = screen.multiWindow != null ? screen.multiWindow : WindowRefreshPatch.multiWindow;
         JSONObject window = new JSONObject()
                 .put("decor_width_px", width > 0 ? width : JSONObject.NULL)
@@ -435,8 +461,22 @@ final class ReportBuilder {
                 .put("language", AppLanguage.report(context))
                 .put("driver_side", DriverSide.report(context))
                 .put("color_scheme", ColorScheme.report(context))
+                .put("google_flags", GoogleFlags.report())
+                .put("map_renderer", MapRenderer.report())
+                .put("traffic_lines", TrafficLines.report())
                 .put("buildings_3d", SafeMode.included(SafeMode.BUILDINGS_3D) ? Buildings3d.report() : JSONObject.NULL)
+                .put("speed_limits", SafeMode.included(SafeMode.SPEED_LIMITS) ? SpeedLimits.report() : JSONObject.NULL)
+                .put("oem_settings", SpeedLimits.oemSettings(context))
                 .put("cluster_satellite", ClusterSatellite.report())
+                .put("zoom_buttons", SafeMode.included(SafeMode.ZOOM_BUTTONS) ? ZoomButtons.report(context) : JSONObject.NULL)
+                .put("traffic_delay", SafeMode.included(SafeMode.TRAFFIC_DELAY) ? TrafficDelay.report(context) : JSONObject.NULL)
+                .put("navigation_speech", SafeMode.included(SafeMode.NAVIGATION_SPEECH) ? NavigationSpeech.report() : JSONObject.NULL)
+                .put("smooth_arrow", SafeMode.included(SafeMode.SMOOTH_ARROW) ? SmoothArrow.report(context) : JSONObject.NULL)
+                .put("stuck_position", SafeMode.included(SafeMode.STUCK_POSITION) ? StuckPosition.report() : JSONObject.NULL)
+                .put("tunnel_rhythm", SafeMode.included(SafeMode.TUNNEL_RHYTHM) ? TunnelRhythm.report(context) : JSONObject.NULL)
+                .put("pipeline_priority", SafeMode.included(SafeMode.PIPELINE_PRIORITY) ? PipelinePriority.report(context) : JSONObject.NULL)
+                .put("location_keeper", SafeMode.included(SafeMode.LOCATION_KEEPER) ? LocationKeeper.report(context) : JSONObject.NULL)
+                .put("send_to_car", SafeMode.included(SafeMode.SEND_TO_CAR) ? SendToCarStart.report(context) : JSONObject.NULL)
                 .put("window", window);
     }
 

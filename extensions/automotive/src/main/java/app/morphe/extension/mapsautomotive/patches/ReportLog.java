@@ -31,9 +31,9 @@ import java.util.concurrent.Executors;
  */
 final class ReportLog {
     /** The tags of the extension's classes, which call this class instead of android.util.Log. */
-    static final String[] TAGS = {"MorpheApiCompat", "MorpheBuildings3d", "MorpheCardRoom", "MorpheClusterSatellite", "MorpheGmsKeepAlive", "MorpheHoldBearing",
-            "MorpheColorScheme", "MorpheDriverSide", "MorpheLanguage", "MorpheLocationService", "MorpheOffline", "MorpheReport", "MorpheSafeMode",
-            "MorpheSendToCar", "MorpheTtsWarmup", "MorpheUiDensity", "MorpheUpdate", "MorpheWatchdog", "MorpheWindow"};
+    static final String[] TAGS = {"MorpheCardRoom", "MorpheGmsKeepAlive", "MorpheHoldBearing", "MorpheLowMemory", "MorpheOffline",
+            "MorpheApiCompat", "MorpheBuildings3d", "MorpheColorScheme", "MorpheDriverSide", "MorpheGmsCore", "MorpheGoogleFlags", "MorpheKeptZoom", "MorpheLanguage", "MorpheLocationKeeper", "MorpheLocationService", "MorpheMapLayer", "MorpheMapRenderer", "MorpheNavigationSpeech", "MorphePipelinePriority", "MorphePositionArrow", "MorpheReport", "MorpheSafeMode",
+            "MorpheRouteRestore", "MorpheRouteTraffic", "MorpheSendToCar", "MorpheSmoothArrow", "MorpheSpeedLimits", "MorpheStuckPosition", "MorpheTrafficDelay", "MorpheTrafficLines", "MorpheTripBar", "MorpheTtsWarmup", "MorpheTunnelRhythm", "MorpheUiDensity", "MorpheUpdate", "MorpheWatchdog", "MorpheWindow", "MorpheZoomButtons"};
     private static final long MAX_FILE_BYTES = 256 * 1024;
     private static final int MAX_LINE_CHARS = 1024, STACK_FRAMES = 5, CAUSE_FRAMES = 2, MAX_CAUSES = 3, MAX_PENDING = 500;
     private static final String CURRENT = "0.txt", PREVIOUS = "1.txt";
