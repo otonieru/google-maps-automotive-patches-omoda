@@ -6,6 +6,8 @@ Changes in each release of these patches, newest first. Morphe Manager shows thi
 
 # Unreleased
 
+# [2.0.1](https://github.com/otonieru/google-maps-automotive-patches-omoda/compare/v2.0.0...v2.0.1) (2027-01-02)
+
 ### Features
 
 * **Vehicle icon** (new patch, off by default): a 3D car on the map instead of the arrow. Choose it in Maps' Settings, *Vehicle icon*: the Omoda in blue, black, white, red, dark grey or teal green, or Google's Car, SUV or Truck. The arrow stays the default, and comes back when an icon can't be shown.
