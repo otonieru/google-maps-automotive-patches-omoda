@@ -23,7 +23,7 @@ public final class PositionArrow {
     static final String TAG = "MorphePositionArrow";
     private static final int ANDROID_10 = 29;
     /** In the dialog's order. */
-    private static final String[] FEATURES = {SafeMode.SMOOTH_ARROW, SafeMode.TUNNEL_ARROW, SafeMode.TUNNEL_RHYTHM,
+    private static final String[] FEATURES = {SafeMode.SMOOTH_ARROW, SafeMode.TUNNEL_RHYTHM,
             SafeMode.PIPELINE_PRIORITY, SafeMode.LOCATION_KEEPER};
 
     private PositionArrow() {
@@ -38,7 +38,6 @@ public final class PositionArrow {
     static boolean chosen(Context context, String feature) {
         switch (feature) {
             case SafeMode.SMOOTH_ARROW: return SmoothArrow.chosen(context);
-            case SafeMode.TUNNEL_ARROW: return TunnelArrow.chosen(context);
             case SafeMode.TUNNEL_RHYTHM: return TunnelRhythm.chosen(context);
             case SafeMode.PIPELINE_PRIORITY: return PipelinePriority.chosen(context);
             default: return LocationKeeper.chosen(context);
@@ -48,7 +47,6 @@ public final class PositionArrow {
     private static void setChosen(Context context, String feature, boolean on) {
         switch (feature) {
             case SafeMode.SMOOTH_ARROW: SmoothArrow.setChosen(context, on); break;
-            case SafeMode.TUNNEL_ARROW: TunnelArrow.setChosen(context, on); break;
             case SafeMode.TUNNEL_RHYTHM: TunnelRhythm.setChosen(context, on); break;
             case SafeMode.PIPELINE_PRIORITY: PipelinePriority.setChosen(context, on); break;
             default: LocationKeeper.setChosen(context, on); break;
@@ -70,7 +68,6 @@ public final class PositionArrow {
     private static String title(String feature, AppLanguage.Language language) {
         switch (feature) {
             case SafeMode.SMOOTH_ARROW: return language.choose("Smooth arrow", "ลูกศรไม่กระตุกถอยหลัง", "Flecha suave");
-            case SafeMode.TUNNEL_ARROW: return language.choose("Normal arrow in tunnels", "ลูกศรปกติในอุโมงค์", "Flecha normal en túneles");
             case SafeMode.TUNNEL_RHYTHM: return language.choose("A position every second in tunnels", "ตำแหน่งทุกวินาทีในอุโมงค์",
                     "Una posición por segundo en túneles");
             case SafeMode.PIPELINE_PRIORITY: return language.choose("Position first on a busy head unit", "ให้ตำแหน่งได้ CPU ก่อน",
@@ -86,10 +83,6 @@ public final class PositionArrow {
                 return language.choose("The arrow follows the car without jumping back while driving or stopping",
                         "ลูกศรวิ่งตามรถ ไม่เด้งถอยหลังตอนขับหรือตอนหยุด",
                         "La flecha sigue al coche sin retroceder al conducir o detenerse");
-            case SafeMode.TUNNEL_ARROW:
-                return language.choose("While Maps gets the car's speed: no grey arrow or GPS search, for up to 3 minutes",
-                        "เมื่อ Maps ได้ความเร็วจากรถ ลูกศรไม่เป็นสีเทาและไม่ขึ้นค้นหา GPS นานสูงสุด 3 นาที",
-                        "Mientras Maps obtiene la velocidad del coche: sin flecha gris ni búsqueda de GPS, hasta 3 minutos");
             case SafeMode.TUNNEL_RHYTHM:
                 return language.choose("Without GPS the arrow moves as often as with GPS", "เมื่อไม่มี GPS ลูกศรขยับถี่เท่าตอนมี GPS",
                         "Sin GPS, la flecha se mueve con la misma frecuencia que con GPS");

@@ -2,7 +2,7 @@
 
 Google Maps Automotive on the Chery Omoda head unit (Android 10, API 29) with [MicroG-RE 7.3.0](https://github.com/MorpheApp/MicroG-RE/releases/tag/7.3.0). The patched app, **Maps**, installs alongside phone Google Maps. This repository publishes `.mpp` bundles only; bring your own original APK.
 
-Forked from [fangkampanat/google-maps-automotive-patches](https://github.com/fangkampanat/google-maps-automotive-patches), which targets BYD DiLink; this version is based on its 0.3.3. The patches that only work on a BYD (BYD battery, HUD and cluster, motion sensors, navigation volume, location flicker fix, GPS interval, battery icon, charging details, tunnel arrow) are left out, and so is its music card, because MyLauncher has one.
+Forked from [fangkampanat/google-maps-automotive-patches](https://github.com/fangkampanat/google-maps-automotive-patches), which targets BYD DiLink; this version is based on its 0.3.3. Only what suits an Omoda is kept: the patches for BYD cars, their code and their texts are left out, and so are those that MyLauncher already covers (music card, floating window) or that an Omoda has no use for (vehicle icon, account switch, Home and Work shortcuts, even map motion, collapsed search card).
 
 Works best with **MyLauncher**: its *Day & night* setting switches the head unit's night mode from the headlights, so Maps' Color scheme **System** follows the headlights too.
 
@@ -33,7 +33,7 @@ On by default:
 - **Location in the background**: On Android 10, GPS keeps working while another app covers Maps during guidance or while Maps is in a launcher's frame. A notification shows meanwhile.
 - **Navigation speech**: When Google's online voice has no prompt ready, Maps uses the head unit's voice, so you still hear street names.
 
-Off by default, tick them in Morphe Desktop if you want them: **Smooth arrow**, **Tunnel rhythm**, **Position priority**, **Even map motion**, **Speed limits** (the sign also without guidance), **Home and Work shortcuts**, **Zoom buttons** (hides + and −, keeps your zoom), **Traffic delay and trip bar**, **Floating Maps window**, **Vehicle icon**, **Google account switch**, **Search card starts collapsed**. They were made and tested on a BYD; none has been tried on an Omoda yet.
+Off by default, tick them in Morphe Desktop if you want them: **Smooth arrow**, **Tunnel rhythm**, **Position priority**, **Speed limits** (the sign also without guidance), **Zoom buttons** (hides + and −, keeps your zoom), **Traffic delay and trip bar**. They were made and tested on a BYD; none has been tried on an Omoda yet.
 
 ### More
 
@@ -96,12 +96,8 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | Patch | Description | Options |
 | --- | --- | --- |
 | 3D buildings | Adds Maps' own 3D buildings to the map layers. Google hides them in this app. The cluster map shows them only when you turn them on. |  |
-| Even map motion | Shows the map's frames at even intervals, so the map and the floating window move with fewer small jerks. A frame may come up to 0.03 s later. |  |
-| Floating Maps window | Shows the next turn, the map and the arrival time in a small window at the bottom right during guidance, when the camera, another app or Home covers Maps. Tap the window to open Maps; drag it to move it, or drag its top-left corner to resize it. On BYD it shows only in D; after P, R or N it comes back after 30 s in D. It needs "Display over other apps"; its Settings row opens that page, turns the window on or off, keeps it off Home and sets its size and opacity. |  |
 | Google Maps Automotive for MicroG-RE | Runs Google Maps for Android Automotive on Android 10 with MicroG-RE 7.3.0, named "Maps" unless the App name option says otherwise. Adds display size, language, driver side and day/night color settings, a problem report, an update check and a safe mode. The cluster map uses the main map's colors and satellite layer. | • App name |
-| Google account switch | Choose which MicroG-RE account Maps uses, in a Google account row in Settings. Another app signed with your key, or adb, can switch it with the broadcast app.morphe.mapsautomotive.SWITCH_ACCOUNT or app.morphe.android.apps.maps.automotive.SWITCH_ACCOUNT sent to Maps' package. |  |
 | Hold heading when stopped | Keeps the map heading steady when the car is stationary by re-using the last GPS course, for head units with no compass. Above 25 km/h it only fills in a direction the GPS didn't give. Uses the car's own speed when Maps may read it (asked once), so the map stops turning the moment the car stops. |  |
-| Home and Work shortcuts | Turns the third and fourth icons under the search box into Home and Work, but keeps a charging or gas station icon there. Tap Home or Work to start the route to the place saved in your Google account. |  |
 | Location in the background | On Android 10, keeps Maps' GPS working while another app covers Maps during guidance or with Maps in a launcher's frame, with a notification. A switch in the Position and arrow row in Settings. |  |
 | Low memory mode | Experimental. Tells Maps the head unit is a low-memory device, so Maps keeps smaller caches and leaves more memory for music and the system. Can be switched off in Report Maps. |  |
 | MicroG-RE keep-alive | Starts MicroG-RE when Maps starts and keeps it bound while Maps runs, re-binding within a minute if the head unit kills it, so location and sign-in survive aggressive app killers (Chery/Omoda and others). |  |
@@ -109,7 +105,6 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | Offline map downloads | For offline maps that stay at 0%. When Maps finds no country (no SIM, a language without a region), it gets the one of the car's time zone, which Google needs for offline maps. |  |
 | Position priority | Starts Maps' position and guidance threads at a higher CPU priority, so the arrow doesn't fall behind while another app keeps the head unit busy. A switch in the Position and arrow row in Settings. |  |
 | Room for MyLauncher's music card | Keeps Maps' buttons and cards clear of MyLauncher's floating dock and music card when "Music player and Dock over Maps" is on. Without MyLauncher, or with that setting off, nothing changes. |  |
-| Search card starts collapsed | The home screen's search card opens collapsed to the search box; the chevron expands it. |  |
 | Send to car | Lets phone Maps send a trip to the head unit through MicroG-RE (push routes, the notification service identity and maps.app.goo.gl links). A sent trip opens on the display Maps is on, so Maps stays in a launcher's map frame, and navigation starts by itself 10 seconds later. Adds a Send to car row in Settings: a status check, the car's name in phone Maps (the Car name option, "Omoda 5" by default) and the switch for that start. | • Car name |
 | Send to car in the background | Opens a trip sent from the phone right away even when Maps is in the background, if Maps may "Display over other apps" (Android 10+). Without it such a trip only posts a notification, which some head units never show. Needs Send to car. |  |
 | Smooth arrow | Stops the arrow from jumping back while driving or stopping: it aims at where the car is now, not where a late position put it. A switch in the Position and arrow row in Settings. |  |
@@ -117,7 +112,6 @@ Open the red **Report Maps** icon to see the app's state and safe mode switches.
 | Stuck position fix | Keeps Maps from starting at an old place: with a good GPS fix it leaves out the position it saved when the car last stopped. If the arrow still stays more than 200 m from GPS while the car is parked, Maps works out its position again. |  |
 | Traffic delay and trip bar | While navigating, shows "(+N min)" after the travel time when traffic adds to it, and a trip progress bar in the trip box or beside the map. Slow stretches and long waits are orange or red on the bar and on the route line. Off by default: turn each part on in the Traffic delay and trip bar row in Settings. Tested on a Dolphin and a Seal. |  |
 | Tunnel rhythm | Without GPS (tunnels), Maps places the arrow about every second instead of every 1.5-2 s. A switch in the Position and arrow row in Settings. |  |
-| Vehicle icon | Adds a Vehicle icon row to Settings: a BYD car, or Google's 3D car, SUV or truck, on the map instead of the arrow. The arrow stays until you choose one, and whenever Maps can't show the icon. |  |
 | Zoom buttons | Hides the + and - buttons beside the map and moves the arrival time card to the edge, so more of the map shows. The Zoom buttons row in Settings brings the buttons back or leaves the card where it was. The zoom you set also stays when you come back to Maps, until you tap the recenter button or start guidance. |  |
 
 <!-- PATCHES_END -->

@@ -205,6 +205,7 @@ val automotiveMicroGPatch = bytecodePatch(
         replaceAccessibilityEventConstructors()
         guardCarCreation()
         guardCarPower()
+        replaceCarPropertyConfig()
         skipSystemUserExit()
         keepMapsWithoutSystemPages()
         applyUiDensity()

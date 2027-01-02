@@ -74,7 +74,7 @@ public final class MicroG {
             String old = null;          // Fork: there is no older one to copy the account from
             M3.Builder builder = new M3.Builder(host)
                     .setTitle(missingTitle(old, language))
-                    .setMessage(missingText(old, BydBatteryPatch.isByd(), language))
+                    .setMessage(missingText(old, language))
                     .setCancelable(false)
                     .setPositiveButton(language.choose("Close", "ปิด", "Cerrar"), (dialog, which) -> closed.run());
             Intent page = new Intent(Intent.ACTION_VIEW, Uri.parse(PAGE)).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -108,12 +108,11 @@ public final class MicroG {
     }
 
     /** The README's steps for Morphe MicroG, in the same order. */
-    static String missingText(String old, boolean byd, AppLanguage.Language language) {
+    static String missingText(String old, AppLanguage.Language language) {
         String[] steps;
         if (language.isThai()) {
             steps = new String[]{
                     "ติดตั้ง " + FILE + (old == null ? "" : " โดยยังไม่ต้องถอนตัวเดิม"),
-                    byd ? "ปิด Morphe MicroG ใน BYD Disable Autostart" : null,
                     old == null ? "เปิด Morphe MicroG แล้วลงชื่อเข้าใช้"
                             : "เปิด Morphe MicroG หนึ่งครั้ง บัญชี Google จะถูกคัดลอกมาจากตัวเดิม",
                     "เปิด Maps อีกครั้ง",
@@ -121,7 +120,6 @@ public final class MicroG {
         } else if (language.isSpanish()) {
             steps = new String[]{
                     "Instala " + FILE + "." + (old == null ? "" : " Todavía no desinstales el anterior."),
-                    byd ? "Desactiva Morphe MicroG en BYD Disable Autostart." : null,
                     old == null ? "Abre Morphe MicroG e inicia sesión."
                             : "Abre Morphe MicroG una vez. Copiará tu cuenta de Google del anterior.",
                     "Abre Maps de nuevo.",
@@ -129,7 +127,6 @@ public final class MicroG {
         } else {
             steps = new String[]{
                     "Install " + FILE + "." + (old == null ? "" : " Don't uninstall the old one yet."),
-                    byd ? "Turn OFF Morphe MicroG in BYD Disable Autostart." : null,
                     old == null ? "Open Morphe MicroG and sign in."
                             : "Open Morphe MicroG once. It copies your Google account from the old one.",
                     "Open Maps again.",
@@ -169,7 +166,6 @@ public final class MicroG {
             if (own.getLong(INSTALL, 0) == installed) return;
             int tokens = ReportDiagnostics.dropPushTokens(base);
             MicroGReminders.reset(base);
-            CarAdb.reset(base);
             // Written after the token store: a process that ends in between does all of this again at its next start.
             own.edit().putLong(INSTALL, installed).apply();
             ReportLog.i(TAG, "a MicroG that Maps has not used before: dropped " + tokens + " push tokens, Maps asks it for new ones");

@@ -50,22 +50,13 @@ import app.morphe.extension.shared.Utils;
 public final class SafeMode {
     static final String TAG = "MorpheSafeMode";
     static final String UI_DENSITY = "ui_density", LANGUAGE = "language", DRIVER_SIDE = "driver_side", COLOR_SCHEME = "color_scheme",
-            BUILDINGS_3D = "buildings_3d", SPEED_LIMITS = "speed_limits", CLUSTER_SATELLITE = "cluster_satellite", HOME_WORK = "home_work",
-            SEARCH_CARD_COLLAPSED = "search_card_collapsed", FLOATING_MAPS = "floating_maps", BYD_BATTERY = "byd_battery", BATTERY_ICON = "battery_icon", SEND_TO_CAR = "send_to_car",
-            LOCATION_LOCKOUT_DELAY = "location_lockout_delay", GPS_INTERVAL = "gps_interval", MOTION_SENSORS = "motion_sensors", WHEEL_SPEED = "wheel_speed",
-            BYD_NAVIGATION_VOLUME = "byd_navigation_volume", NAVIGATION_SPEECH = "navigation_speech", TTS_WARMUP = "tts_warmup",
-            WINDOW_REFRESH = "window_refresh", SETTINGS_ROWS = "settings_rows", SMOOTH_ARROW = "smooth_arrow", TUNNEL_ARROW = "tunnel_arrow",
-            TUNNEL_RHYTHM = "tunnel_rhythm", PIPELINE_PRIORITY = "pipeline_priority", LOCATION_KEEPER = "location_keeper",
-            MAPS_ACCOUNT = "maps_account", TRAFFIC_DELAY = "traffic_delay", DC_CHARGING = "dc_charging", ARRIVAL_BAND = "arrival_band",
-            ZOOM_BUTTONS = "zoom_buttons", STUCK_POSITION = "stuck_position", EVEN_MOTION = "even_motion",
-            CHARGING_DETAILS = "charging_details", VEHICLE_ICON = "vehicle_icon", HUD_CLUSTER = "hud_cluster",
-            MUSIC_CARD = "music_card",
-            // This fork's.
+            BUILDINGS_3D = "buildings_3d", SPEED_LIMITS = "speed_limits", CLUSTER_SATELLITE = "cluster_satellite", SEND_TO_CAR = "send_to_car",
+            NAVIGATION_SPEECH = "navigation_speech", TTS_WARMUP = "tts_warmup",
+            WINDOW_REFRESH = "window_refresh", SETTINGS_ROWS = "settings_rows", SMOOTH_ARROW = "smooth_arrow", TUNNEL_RHYTHM = "tunnel_rhythm", PIPELINE_PRIORITY = "pipeline_priority", LOCATION_KEEPER = "location_keeper",
+            TRAFFIC_DELAY = "traffic_delay", ZOOM_BUTTONS = "zoom_buttons", STUCK_POSITION = "stuck_position", // This fork's.
             CARD_ROOM = "card_room", LOW_MEMORY = "low_memory";
     /** Every switchable feature, in the report screen's order. */
-    static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D, SPEED_LIMITS, HOME_WORK,
-            SEARCH_CARD_COLLAPSED, ZOOM_BUTTONS, VEHICLE_ICON, TRAFFIC_DELAY, EVEN_MOTION, FLOATING_MAPS, MUSIC_CARD, HUD_CLUSTER, BYD_BATTERY, DC_CHARGING, ARRIVAL_BAND, BATTERY_ICON, CHARGING_DETAILS, SEND_TO_CAR, MAPS_ACCOUNT, LOCATION_LOCKOUT_DELAY, GPS_INTERVAL, MOTION_SENSORS, WHEEL_SPEED,
-            SMOOTH_ARROW, STUCK_POSITION, TUNNEL_ARROW, TUNNEL_RHYTHM, PIPELINE_PRIORITY, LOCATION_KEEPER, BYD_NAVIGATION_VOLUME, NAVIGATION_SPEECH,
+    static final String[] FEATURES = {UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE, BUILDINGS_3D, SPEED_LIMITS, ZOOM_BUTTONS, TRAFFIC_DELAY, SEND_TO_CAR, SMOOTH_ARROW, STUCK_POSITION, TUNNEL_RHYTHM, PIPELINE_PRIORITY, LOCATION_KEEPER, NAVIGATION_SPEECH,
             TTS_WARMUP, WINDOW_REFRESH, SETTINGS_ROWS, CARD_ROOM, LOW_MEMORY};
     /** In the core patch; the others are in the APK only when their own patch was included. */
     private static final List<String> CORE = Arrays.asList(UI_DENSITY, LANGUAGE, DRIVER_SIDE, COLOR_SCHEME, CLUSTER_SATELLITE,
@@ -167,8 +158,7 @@ public final class SafeMode {
     }
 
     /**
-     * Injection point: start of the Application's attachBaseContext, before BYD battery and the UI
-     * density, in every process. Installs the crash handler and reads the state; in the main process it also drops what
+     * Injection point: start of the Application's attachBaseContext, before the UI density, in every process. Installs the crash handler and reads the state; in the main process it also drops what
      * Maps keeps from a MicroG that is gone, before Maps reads it.
      */
     public static void attachBaseContext(Context base) {
@@ -201,30 +191,14 @@ public final class SafeMode {
         names.add("Google Maps Automotive for MicroG-RE");
         if (included(BUILDINGS_3D)) names.add("3D buildings");
         if (included(SPEED_LIMITS)) names.add("Speed limits");
-        if (included(HOME_WORK)) names.add("Home and Work shortcuts");
-        if (included(SEARCH_CARD_COLLAPSED)) names.add("Search card starts collapsed");
         if (included(ZOOM_BUTTONS)) names.add("Zoom buttons");
-        if (included(VEHICLE_ICON)) names.add("Vehicle icon");
         if (included(TRAFFIC_DELAY)) names.add("Traffic delay and trip bar");
-        if (included(EVEN_MOTION)) names.add("Even map motion");
-        if (included(FLOATING_MAPS)) names.add("Floating Maps window");
-        if (included(MUSIC_CARD)) names.add("Music card");
-        if (included(HUD_CLUSTER)) names.add("HUD and instrument cluster");
-        if (included(BYD_BATTERY)) names.add("BYD battery (EV)");
-        if (included(BATTERY_ICON)) names.add("Battery icon");
-        if (included(CHARGING_DETAILS)) names.add("Charging networks and station details");
         if (included(SEND_TO_CAR)) names.add("Send to car");
-        if (included(MAPS_ACCOUNT)) names.add("Google account switch");
-        if (included(LOCATION_LOCKOUT_DELAY)) names.add("BYD location flicker fix");
-        if (included(GPS_INTERVAL)) names.add("BYD GPS interval");
-        if (included(MOTION_SENSORS)) names.add("BYD motion sensors");
         if (included(SMOOTH_ARROW)) names.add("Smooth arrow");
         if (included(STUCK_POSITION)) names.add("Stuck position fix");
-        if (included(TUNNEL_ARROW)) names.add("Tunnel arrow");
         if (included(TUNNEL_RHYTHM)) names.add("Tunnel rhythm");
         if (included(PIPELINE_PRIORITY)) names.add("Position priority");
         if (included(LOCATION_KEEPER)) names.add("Location in the background");
-        if (included(BYD_NAVIGATION_VOLUME)) names.add("BYD navigation volume");
         if (included(NAVIGATION_SPEECH)) names.add("Navigation speech");
         if (included(CARD_ROOM)) names.add("Room for MyLauncher's music card");
         if (included(LOW_MEMORY)) names.add("Low memory mode");
@@ -256,8 +230,6 @@ public final class SafeMode {
 
     static boolean on(String feature) {
         if (isReportProcess() || !included(feature)) return false;
-        // Part of BYD battery: runs only with it.
-        if ((DC_CHARGING.equals(feature) || ARRIVAL_BAND.equals(feature)) && !on(BYD_BATTERY)) return false;
         State current = state;
         if (current == null) {
             if (!Utils.isContextSet()) return true;
@@ -428,16 +400,6 @@ public final class SafeMode {
         } catch (Exception error) {
             return 0;
         }
-    }
-
-    /** Whether the main process crashed in this time, by the records kept. */
-    static boolean crashedBetween(Context context, long from, long until) {
-        synchronized (fileLock) {
-            try (Locked ignored = new Locked(context)) {
-                for (Crash crash : readCrashes(context)) if (crash.wall >= from && crash.wall <= until) return true;
-            }
-        }
-        return false;
     }
 
     /** The features running in this process, comma separated, or "-". */

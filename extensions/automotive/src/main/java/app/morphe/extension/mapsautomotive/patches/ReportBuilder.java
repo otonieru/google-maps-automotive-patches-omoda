@@ -39,7 +39,7 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * Builds a problem report, schema 1: the app, MicroG-RE, the device (with its page size and car
- * platform from 0.1.2), the BYD model, BYD battery and window state (from the main process), safe mode
+ * platform from 0.1.2), window state (from the main process), safe mode
  * and the feature switches, Maps Car's own logs of the last 3 days with the main process's logcat
  * warnings and errors ({@link StartLogcat}, from 0.1.2), up to three different crash files (with their
  * process's logcat warnings and errors from 0.1.1), an index of all crashes, on Android 11 and newer
@@ -116,7 +116,7 @@ final class ReportBuilder {
         NativeCrashes.check(context, false);
         SafeMode.refresh(context);
         String crash = ReportStore.pendingCrash(context);
-        // The report screen's process holds no battery or window state; the main process's last one is used.
+        // The report screen's process holds no window state; the main process's last one is used.
         boolean reportProcess = SafeMode.isReportProcess();
         JSONObject snapshot = reportProcess ? ReportStore.snapshot(context) : null;
         JSONObject report = new JSONObject();
@@ -132,9 +132,6 @@ final class ReportBuilder {
                 .put("network", ReportDiagnostics.network(context))
                 // Read now in whichever process builds the report: the last GPS fix's age, never its position.
                 .put("gps", gpsFix(context))
-                .put("byd", orNull(BydBatteryPatch.reportByd(context)))
-                .put("battery", !SafeMode.included(SafeMode.BYD_BATTERY) ? JSONObject.NULL
-                        : reportProcess ? fromSnapshot(snapshot, "battery") : BydBatteryPatch.reportBattery(context))
                 .put("ui", reportProcess ? fromSnapshot(snapshot, "ui") : ui(context, screen))
                 .put("safe_mode", SafeMode.report(context))
                 .put("logs", logs(context))
@@ -214,7 +211,7 @@ final class ReportBuilder {
     }
 
     /**
-     * From the main process: its BYD battery and window state for reports built in the report screen's
+     * From the main process: its window state for reports built in the report screen's
      * process. At most once a minute, unless [now] (a window change, a new energy model or a setting chosen
      * in a dialog); written off the calling thread, one snapshot at a time, so the last one written holds
      * the latest state.
@@ -240,7 +237,6 @@ final class ReportBuilder {
             screen.densityDpi = WindowRefreshPatch.densityDpi;
             JSONObject snapshot = new JSONObject()
                     .put("at", System.currentTimeMillis())
-                    .put("battery", SafeMode.included(SafeMode.BYD_BATTERY) ? BydBatteryPatch.reportBattery(context) : JSONObject.NULL)
                     .put("ui", ui(context, screen));
             ReportStore.saveSnapshot(context, snapshot);
         } catch (JSONException | RuntimeException error) {
@@ -250,7 +246,7 @@ final class ReportBuilder {
 
     private static Object gpsFix(Context context) {
         try {
-            return BydAltitude.reportFix(context);
+            return GpsFix.reportFix(context);
         } catch (JSONException | RuntimeException error) {
             return JSONObject.NULL;
         }
@@ -287,7 +283,6 @@ final class ReportBuilder {
                     .put("version_code", info.getLongVersionCode())
                     .put("signer_sha256_16", orNull(CrashLogPatch.getSignatureHash(info.signatures)))
                     .put("battery_optimization_exempt", ReportDiagnostics.batteryOptimizationExempt(context, MicroG.PACKAGE))
-                    .put("whitelist_from_car", CarAdb.report(context))
                     .put("whitelist_reminder", MicroGReminders.report(context))
                     .put("microg_notice", microgNotice(context));
         }
@@ -473,30 +468,14 @@ final class ReportBuilder {
                 .put("speed_limits", SafeMode.included(SafeMode.SPEED_LIMITS) ? SpeedLimits.report() : JSONObject.NULL)
                 .put("oem_settings", SpeedLimits.oemSettings(context))
                 .put("cluster_satellite", ClusterSatellite.report())
-                .put("home_work", SafeMode.included(SafeMode.HOME_WORK) ? HomeWorkShortcuts.report() : JSONObject.NULL)
-                .put("search_card_collapsed", SafeMode.included(SafeMode.SEARCH_CARD_COLLAPSED) ? SearchCard.report() : JSONObject.NULL)
                 .put("zoom_buttons", SafeMode.included(SafeMode.ZOOM_BUTTONS) ? ZoomButtons.report(context) : JSONObject.NULL)
-                .put("vehicle_icon", SafeMode.included(SafeMode.VEHICLE_ICON) ? VehicleIcon.report(context) : JSONObject.NULL)
                 .put("traffic_delay", SafeMode.included(SafeMode.TRAFFIC_DELAY) ? TrafficDelay.report(context) : JSONObject.NULL)
-                .put("battery_icon", SafeMode.included(SafeMode.BATTERY_ICON) ? BatteryIcon.report(context) : JSONObject.NULL)
-                .put("charging_details", SafeMode.included(SafeMode.CHARGING_DETAILS) ? ChargingDetails.report() : JSONObject.NULL)
                 .put("navigation_speech", SafeMode.included(SafeMode.NAVIGATION_SPEECH) ? NavigationSpeech.report() : JSONObject.NULL)
-                .put("voice_volume", SafeMode.included(SafeMode.BYD_NAVIGATION_VOLUME) ? VoiceVolume.report(context) : JSONObject.NULL)
-                .put("floating_maps", SafeMode.included(SafeMode.FLOATING_MAPS) ? FloatingMaps.report(context) : JSONObject.NULL)
-                .put("music_card", SafeMode.included(SafeMode.MUSIC_CARD) ? MusicCard.report(context) : JSONObject.NULL)
-                .put("hud_cluster", SafeMode.included(SafeMode.HUD_CLUSTER) ? HudCluster.report(context) : JSONObject.NULL)
-                .put("gps_interval", SafeMode.included(SafeMode.GPS_INTERVAL) ? GpsInterval.report() : JSONObject.NULL)
-                .put("motion_sensors", SafeMode.included(SafeMode.MOTION_SENSORS) ? MotionSensors.report() : JSONObject.NULL)
-                .put("wheel_speed", SafeMode.included(SafeMode.WHEEL_SPEED) ? WheelSpeed.report() : JSONObject.NULL)
-                .put("car_speed_probe", SafeMode.included(SafeMode.WHEEL_SPEED) ? CarSpeedProbe.report() : JSONObject.NULL)
                 .put("smooth_arrow", SafeMode.included(SafeMode.SMOOTH_ARROW) ? SmoothArrow.report(context) : JSONObject.NULL)
-                .put("even_motion", SafeMode.included(SafeMode.EVEN_MOTION) ? EvenMotion.report() : JSONObject.NULL)
                 .put("stuck_position", SafeMode.included(SafeMode.STUCK_POSITION) ? StuckPosition.report() : JSONObject.NULL)
-                .put("tunnel_arrow", SafeMode.included(SafeMode.TUNNEL_ARROW) ? TunnelArrow.report(context) : JSONObject.NULL)
                 .put("tunnel_rhythm", SafeMode.included(SafeMode.TUNNEL_RHYTHM) ? TunnelRhythm.report(context) : JSONObject.NULL)
                 .put("pipeline_priority", SafeMode.included(SafeMode.PIPELINE_PRIORITY) ? PipelinePriority.report(context) : JSONObject.NULL)
                 .put("location_keeper", SafeMode.included(SafeMode.LOCATION_KEEPER) ? LocationKeeper.report(context) : JSONObject.NULL)
-                .put("maps_account", SafeMode.included(SafeMode.MAPS_ACCOUNT) ? MapsAccount.report(context) : JSONObject.NULL)
                 .put("send_to_car", SafeMode.included(SafeMode.SEND_TO_CAR) ? SendToCarStart.report(context) : JSONObject.NULL)
                 .put("window", window);
     }

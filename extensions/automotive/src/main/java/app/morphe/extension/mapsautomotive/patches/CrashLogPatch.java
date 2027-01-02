@@ -33,7 +33,7 @@
  * after writing the file it records the crash for safe mode, posts a notification that opens the
  * problem report, and the file names the features that were running.
  * Maps Car 0.1.1: the private copy also holds the crashing process's warning and error lines
- * from logcat (ReportLogcat); the header names the BYD model, firmware, screen and locale; native
+ * from logcat (ReportLogcat); the header names the firmware, screen and locale; native
  * crashes found later in the crash log get a file of their own (NativeCrashes).
  */
 
@@ -165,7 +165,6 @@ public final class CrashLogPatch {
                         // the report screen's own process, which cannot reopen itself.
                         try {
                             if (!SafeMode.isReportProcess()) {
-                                HudCluster.onCrash(appContext);
                                 boolean safeModeStarts = !notCounted && SafeMode.recordCrash(appContext);
                                 ReportNotice.crash(appContext, safeModeStarts);
                             }
@@ -355,7 +354,6 @@ public final class CrashLogPatch {
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")\n"
                 + "Android: " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + "), build " + Build.DISPLAY + "\n"
                 + "ABIs: " + Arrays.toString(Build.SUPPORTED_ABIS) + "\n"
-                + "Car: " + BydBatteryPatch.describeCar() + "\n"
                 + "Screen: " + describeScreen(context) + "\n";
     }
 

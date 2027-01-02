@@ -29,6 +29,7 @@ import android.os.Build;
 import android.os.Process;
 import android.os.UserHandle;
 import android.os.ext.SdkExtensions;
+import android.util.ArraySet;
 import android.util.CloseGuard;
 import android.util.SparseIntArray;
 import android.view.Display;
@@ -74,7 +75,7 @@ public final class ApiCompat {
 
     private static volatile Boolean carApi;
     private static final Set<String> loggedCarCallers = new HashSet<>();
-    private static volatile boolean carPowerLogged;
+    private static volatile boolean carPowerLogged, carConfigLogged;
 
     private ApiCompat() {
     }
@@ -196,6 +197,28 @@ public final class ApiCompat {
             ReportLog.i(TAG, "Maps runs without the car's power manager, which is for Android 12 and later");
         }
         return false;
+    }
+
+    /**
+     * CarPropertyManager.getCarPropertyConfig(int), which Android 11 added. Maps 26.11 asks it about each car sensor at its
+     * start, and an Omoda's Android 10 crashed there. Android 10 gives the same configuration through
+     * getPropertyList(ArraySet), from the list it read when the manager was made. Null, as from the member itself, when
+     * the car has no such property or Maps may not read it. By reflection: android.car is not in every SDK.
+     */
+    public static Object getCarPropertyConfig(Object manager, int property) {
+        try {
+            if (atLeastR()) return manager.getClass().getMethod("getCarPropertyConfig", int.class).invoke(manager, property);
+            ArraySet<Integer> wanted = new ArraySet<>();
+            wanted.add(property);
+            List<?> configs = (List<?>) manager.getClass().getMethod("getPropertyList", ArraySet.class).invoke(manager, wanted);
+            return configs == null || configs.isEmpty() ? null : configs.get(0);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            if (!carConfigLogged) {
+                carConfigLogged = true;
+                ReportLog.w(TAG, "the car's sensor list is unreadable, Maps reads each sensor for the whole car", error);
+            }
+            return null;
+        }
     }
 
     // Android Automotive runs apps in a user of their own; DiLink runs them as user 0.
@@ -389,9 +412,6 @@ public final class ApiCompat {
      * The origin is 0,0; the window's position is not public before API 30.
      */
     public static Rect getCurrentWindowBounds(WindowManager windowManager) {
-        // The screen on the instrument cluster: Android does not know its window.
-        Rect hosted = ClusterMap.bounds(windowManager);
-        if (hosted != null) return hosted;
         if (atLeastR()) return windowManager.getCurrentWindowMetrics().getBounds();
         Display display = windowManager.getDefaultDisplay();
         Point real = new Point();

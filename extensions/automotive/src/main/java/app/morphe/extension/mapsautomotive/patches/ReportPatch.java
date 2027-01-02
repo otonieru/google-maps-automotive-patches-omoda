@@ -54,7 +54,7 @@ import app.morphe.extension.shared.Utils;
 
 /**
  * The problem report: the report screen ({@link ReportActivity}, "Report" and the app's name in the
- * launcher) and its row in Maps' Settings, after BYD battery. The user builds a report of the app's own state and logs
+ * launcher) and its row in Maps' Settings, after the other rows of these patches. The user builds a report of the app's own state and logs
  * ({@link ReportBuilder}), sees all of it, and only Send queues it for the developer's server
  * ({@link ReportUploader}). The screen lists queued and sent reports with their IDs and deletes them,
  * and holds the feature switches and safe mode ({@link SafeMode}). The server URL and app key are set
@@ -103,13 +103,7 @@ public final class ReportPatch {
         try {
             if (!context.getPackageName().equals(Application.getProcessName())) return;
             if (configured()) ReportUploader.start(context);
-            Utils.runOnBackgroundThread(() -> {
-                try {
-                    NativeCrashes.check(context, true);
-                } finally {
-                    HudCluster.onCrashesChecked(context);
-                }
-            });
+            Utils.runOnBackgroundThread(() -> NativeCrashes.check(context, true));
             Utils.runOnBackgroundThread(() -> ReportDiagnostics.logStart(context));
             SendToCarStatus.refreshAfterStart(context);
             SendToCarPush.install(context);
@@ -124,21 +118,17 @@ public final class ReportPatch {
     }
 
     /**
-     * The report's launcher entry, off in the manifest and turned on here, except on DiLink 5: its
-     * launcher shows one entry per app, showed this one instead of the app (issue #3) and keeps
-     * what it read at install, so the entry must be off from the install. Maps' Settings row and the
-     * crash notification still open the report there. Set at each start, so a later build can change it.
+     * The report's launcher entry, off in the manifest and turned on here. Set at each start, so a later build can change it.
      * On a background thread, so any error is caught: the entry then keeps its state.
      */
     private static void setLauncherEntry(Context context) {
         try {
-            boolean on = !BydBatteryPatch.tsAdapterCar();
             PackageManager manager = context.getPackageManager();
             ComponentName entry = new ComponentName(context, LAUNCHER_ENTRY);
-            int state = on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
+            int state = PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
             if (manager.getComponentEnabledSetting(entry) == state) return;
             manager.setComponentEnabledSetting(entry, state, PackageManager.DONT_KILL_APP);
-            ReportLog.i(TAG, "Report launcher entry " + (on ? "on" : "off (TS car adapter, one entry per app)"));
+            ReportLog.i(TAG, "Report launcher entry on");
         } catch (Throwable error) {
             ReportLog.w(TAG, "launcher entry not set", error);
         }
@@ -150,10 +140,8 @@ public final class ReportPatch {
      * cannot be read.
      */
     static String reportPlace(Context context, AppLanguage.Language language) {
-        if (!BydBatteryPatch.tsAdapterCar()) {
-            String name = reportName(context);
-            if (name != null) return name;
-        }
+        String name = reportName(context);
+        if (name != null) return name;
         return language.choose("Settings > Report a problem", "การตั้งค่า > รายงานปัญหา", "Ajustes > Informar de un problema");
     }
 
@@ -812,49 +800,18 @@ public final class ReportPatch {
                     "Satélite en el mapa del cuadro");
             case SafeMode.BUILDINGS_3D: return language.choose("3D buildings", "อาคาร 3 มิติ (3D buildings)", "Edificios 3D");
             case SafeMode.SPEED_LIMITS: return language.choose("Speed limits", "ป้ายจำกัดความเร็ว", "Límites de velocidad");
-            case SafeMode.HOME_WORK: return language.choose("Home and Work shortcuts", "ปุ่มบ้านและที่ทำงาน",
-                    "Accesos directos Casa y Trabajo");
-            case SafeMode.SEARCH_CARD_COLLAPSED: return language.choose("Search card starts collapsed", "การ์ดค้นหาเริ่มแบบย่อ",
-                    "Tarjeta de búsqueda contraída");
             case SafeMode.ZOOM_BUTTONS: return language.choose("Hide zoom buttons", "ซ่อนปุ่มซูม", "Ocultar botones de zoom");
-            case SafeMode.VEHICLE_ICON: return language.choose("Vehicle icon", "ไอคอนรถ", "Icono de vehículo");
             case SafeMode.TRAFFIC_DELAY: return language.choose("Traffic delay and trip bar", "เวลาที่รถติดเพิ่มและแถบการเดินทาง",
                     "Retraso del tráfico y barra del viaje");
-            case SafeMode.FLOATING_MAPS: return language.choose("Floating window", "หน้าต่างลอย", "Ventana flotante");
-            case SafeMode.MUSIC_CARD: return language.choose("Music card", "การ์ดเพลง", "Tarjeta de música");
-            case SafeMode.HUD_CLUSTER: return language.choose("HUD and instrument cluster", "HUD และหน้าปัดรถ",
-                    "HUD y cuadro de instrumentos");
-            case SafeMode.BYD_BATTERY: return language.choose("BYD battery", "แบตเตอรี่ BYD", "Batería BYD");
-            case SafeMode.DC_CHARGING: return language.choose("DC charging times for this car", "เวลาชาร์จ DC ตามรถ",
-                    "Tiempos de carga DC para este coche");
-            case SafeMode.ARRIVAL_BAND: return language.choose("Steady battery on arrival", "เลขแบตตอนถึงไม่แกว่ง",
-                    "Batería al llegar estable");
-            case SafeMode.BATTERY_ICON: return language.choose("Battery icon", "ไอคอนแบตเตอรี่", "Icono de batería");
-            case SafeMode.CHARGING_DETAILS: return language.choose("Charging networks and station details", "เครือข่ายและข้อมูลตู้ชาร์จ",
-                    "Redes de carga y detalles de estaciones");
             case SafeMode.SEND_TO_CAR: return language.choose("Send to car", "ส่งไปยังรถ", "Enviar al coche");
-            case SafeMode.MAPS_ACCOUNT: return language.choose("Google account switch", "เลือกบัญชี Google",
-                    "Cambio de cuenta de Google");
-            case SafeMode.LOCATION_LOCKOUT_DELAY: return language.choose("BYD location flicker fix", "แก้ตำแหน่งกะพริบของ BYD",
-                    "Corrección del parpadeo de ubicación de BYD");
-            case SafeMode.GPS_INTERVAL: return language.choose("BYD GPS interval", "ขอ GPS ทุก 500 ms บน BYD",
-                    "Intervalo de GPS de BYD");
-            case SafeMode.MOTION_SENSORS: return language.choose("BYD motion sensors", "เซนเซอร์การเคลื่อนที่ของ BYD",
-                    "Sensores de movimiento de BYD");
-            case SafeMode.WHEEL_SPEED: return language.choose("BYD speed for Maps", "ความเร็วรถ BYD ให้ Maps",
-                    "Velocidad de BYD para Maps");
             case SafeMode.SMOOTH_ARROW: return language.choose("Smooth arrow", "ลูกศรไม่กระตุกถอยหลัง", "Flecha suave");
-            case SafeMode.EVEN_MOTION: return language.choose("Even map motion", "แผนที่ขยับสม่ำเสมอ", "Movimiento uniforme del mapa");
             case SafeMode.STUCK_POSITION: return language.choose("Stuck position fix", "แก้ตำแหน่งค้างผิดที่",
                     "Corrección de posición atascada");
-            case SafeMode.TUNNEL_ARROW: return language.choose("Tunnel arrow", "ลูกศรปกติในอุโมงค์", "Flecha en túneles");
             case SafeMode.TUNNEL_RHYTHM: return language.choose("Tunnel rhythm", "ตำแหน่งทุกวินาทีในอุโมงค์", "Ritmo en túneles");
             case SafeMode.PIPELINE_PRIORITY: return language.choose("Position priority", "ให้ตำแหน่งได้ CPU ก่อน",
                     "Prioridad de posición");
             case SafeMode.LOCATION_KEEPER: return language.choose("Location in the background", "ตำแหน่งเมื่อแอปอื่นบัง Maps",
                     "Ubicación en segundo plano");
-            case SafeMode.BYD_NAVIGATION_VOLUME: return language.choose("BYD navigation volume and Voice volume",
-                    "ระดับเสียงนำทางของ BYD และความดังเสียงนำทาง", "Volumen de navegación de BYD y Volumen de la voz");
             case SafeMode.NAVIGATION_SPEECH: return language.choose("Navigation speech (head unit voice)", "เสียงนำทางจากเครื่องในรถ (TTS)",
                     "Voz de navegación (voz de la unidad)");
             case SafeMode.TTS_WARMUP: return language.choose("Voice guidance warm-up (TTS)", "เตรียมเสียงนำทางล่วงหน้า (TTS)",
@@ -881,70 +838,25 @@ public final class ReportPatch {
             case SafeMode.SPEED_LIMITS: return language.choose("the speed limit shows only in guidance or where Google turns it on",
                     "ป้ายจำกัดความเร็วขึ้นเฉพาะตอนนำทาง หรือที่ Google เปิดให้",
                     "el límite de velocidad solo aparece en navegación o donde Google lo activa");
-            case SafeMode.HOME_WORK: return language.choose("the icons under the search box are Maps' categories",
-                    "ไอคอนใต้ช่องค้นหาเป็นหมวดของ Maps",
-                    "los iconos bajo el buscador son las categorías de Maps");
-            case SafeMode.SEARCH_CARD_COLLAPSED: return language.choose("the search card opens expanded", "การ์ดค้นหาเปิดแบบเต็ม",
-                    "la tarjeta de búsqueda se abre expandida");
             case SafeMode.ZOOM_BUTTONS: return language.choose("the + and − zoom buttons show beside the map",
                     "ปุ่มซูม + และ − แสดงข้างแผนที่", "los botones + y − de zoom aparecen junto al mapa");
-            case SafeMode.VEHICLE_ICON: return language.choose("the map always shows the arrow", "แผนที่ใช้ลูกศรเสมอ",
-                    "el mapa siempre muestra la flecha");
             case SafeMode.TRAFFIC_DELAY: return language.choose("no (+N min) after the travel time, trip bar or waits on the route line",
                     "ไม่มี (+N นาที) หลังเวลาเดินทาง แถบการเดินทาง และสีจุดรอบนเส้นนำทาง",
                     "sin (+N min) tras el tiempo de viaje, barra del viaje ni esperas en la ruta");
-            case SafeMode.FLOATING_MAPS: return language.choose("no Maps window when another app covers Maps",
-                    "ไม่มีหน้าต่าง Maps เมื่อแอปอื่นบัง", "sin ventana de Maps cuando otra app cubre Maps");
-            case SafeMode.MUSIC_CARD: return language.choose("no music card on the map", "ไม่มีการ์ดเพลงบนแผนที่",
-                    "sin tarjeta de música en el mapa");
-            case SafeMode.HUD_CLUSTER: return language.choose("no Maps guidance on the HUD and the instrument cluster",
-                    "HUD และหน้าปัดรถไม่แสดงการนำทางของ Maps",
-                    "sin indicaciones de Maps en el HUD y el cuadro de instrumentos");
-            case SafeMode.BYD_BATTERY: return language.choose("no battery for Maps, no EV screens", "ไม่ส่งแบตเตอรี่ให้ Maps ไม่มีหน้าจอ EV",
-                    "sin batería para Maps, sin pantallas EV");
-            case SafeMode.DC_CHARGING: return language.choose("Maps times charging stops as before, no DC charge is learned",
-                    "Maps คิดเวลาชาร์จแบบเดิม ไม่เรียนรู้การชาร์จ DC",
-                    "Maps calcula las paradas de carga como antes; no aprende cargas DC");
-            case SafeMode.ARRIVAL_BAND: return language.choose("the battery on arrival moves with every Maps estimate, as before",
-                    "เลขแบตตอนถึงขยับตาม Maps ทุกครั้งเหมือนเดิม",
-                    "la batería al llegar cambia con cada estimación de Maps, como antes");
-            case SafeMode.BATTERY_ICON: return language.choose("the battery on arrival shows Maps' icon and the map shows no speed",
-                    "แบตเมื่อไปถึงแสดงด้วยไอคอนของ Maps และไม่มีความเร็วบนแผนที่",
-                    "la batería al llegar muestra el icono de Maps y el mapa no muestra velocidad");
-            case SafeMode.CHARGING_DETAILS: return language.choose("charging stations show only what Google turns on for this car",
-                    "ตู้ชาร์จแสดงเท่าที่ Google เปิดให้รถคันนี้",
-                    "las estaciones de carga muestran solo lo que Google activa para este coche");
             case SafeMode.SEND_TO_CAR: return language.choose("trips from the phone do not arrive, and phone Maps shows Maps' car name",
                     "รับทริปจากมือถือไม่ได้ และมือถือเห็นชื่อรถของ Maps",
                     "los viajes del teléfono no llegan y Maps del teléfono muestra el nombre de coche de Maps");
-            case SafeMode.MAPS_ACCOUNT: return language.choose("Maps uses the first account in Morphe MicroG",
-                    "Maps ใช้บัญชีแรกใน Morphe MicroG", "Maps usa la primera cuenta en Morphe MicroG");
-            case SafeMode.LOCATION_LOCKOUT_DELAY: return language.choose("the location lockout flashes when GPS drops",
-                    "หน้าจอตำแหน่งปิดกะพริบเมื่อ GPS หลุด", "el bloqueo de ubicación parpadea cuando se pierde el GPS");
-            case SafeMode.GPS_INTERVAL: return language.choose("Maps asks for GPS every 100 ms", "Maps ขอ GPS ทุก 100 ms",
-                    "Maps pide GPS cada 100 ms");
-            case SafeMode.MOTION_SENSORS: return language.choose("Maps uses none of the car's motion sensors",
-                    "Maps ไม่ใช้เซนเซอร์การเคลื่อนที่ของรถ", "Maps no usa los sensores de movimiento del coche");
-            case SafeMode.WHEEL_SPEED: return language.choose("Maps gets no speed from the car", "Maps ไม่ได้รับความเร็วจากรถ",
-                    "Maps no recibe velocidad del coche");
             case SafeMode.SMOOTH_ARROW: return language.choose("the arrow may jump back when positions arrive late",
                     "ลูกศรอาจกระตุกถอยหลังเมื่อตำแหน่งมาช้า", "la flecha puede retroceder cuando llegan posiciones tarde");
-            case SafeMode.EVEN_MOTION: return language.choose("the map may move less evenly", "แผนที่อาจขยับไม่สม่ำเสมอ",
-                    "el mapa puede moverse de forma menos uniforme");
             case SafeMode.STUCK_POSITION: return language.choose("parked, the position may stay at an old place until Maps is reopened",
                     "ตอนจอด ตำแหน่งอาจค้างอยู่ที่เก่าจนกว่าจะเปิด Maps ใหม่",
                     "aparcado, la posición puede quedarse en un lugar antiguo hasta reabrir Maps");
-            case SafeMode.TUNNEL_ARROW: return language.choose("in tunnels the arrow turns grey and Maps searches for GPS",
-                    "ในอุโมงค์ลูกศรเป็นสีเทาและ Maps ค้นหา GPS",
-                    "en túneles la flecha se vuelve gris y Maps busca GPS");
             case SafeMode.TUNNEL_RHYTHM: return language.choose("in tunnels the arrow moves every 1.5-2 s",
                     "ในอุโมงค์ลูกศรขยับทุก 1.5–2 วินาที", "en túneles la flecha se mueve cada 1,5–2 s");
             case SafeMode.PIPELINE_PRIORITY: return language.choose("the arrow may fall behind the car on a busy head unit",
                     "ลูกศรอาจช้ากว่ารถเมื่อเครื่องทำงานหนัก", "la flecha puede quedarse atrás en una unidad ocupada");
             case SafeMode.LOCATION_KEEPER: return language.choose("GPS may stop while another app covers Maps",
                     "GPS อาจหยุดเมื่อแอปอื่นบัง Maps", "el GPS puede detenerse mientras otra app cubre Maps");
-            case SafeMode.BYD_NAVIGATION_VOLUME: return language.choose("voice guidance follows the media volume, at 100%",
-                    "เสียงนำทางใช้ระดับเสียงเพลง และดัง 100%", "la voz de navegación sigue el volumen multimedia, al 100%");
             case SafeMode.NAVIGATION_SPEECH: return language.choose("without Google's online voice, street names may be missing",
                     "ถ้าเสียงออนไลน์ของ Google ใช้ไม่ได้ อาจไม่มีชื่อถนน",
                     "sin la voz en línea de Google pueden faltar nombres de calles");
@@ -1204,29 +1116,11 @@ public final class ReportPatch {
 
     private static CharSequence summary(JSONObject report, AppLanguage.Language language) {
         SpannableStringBuilder text = new SpannableStringBuilder();
-        JSONObject app = object(report, "app"), device = object(report, "device"), byd = report.optJSONObject("byd"),
-                battery = object(report, "battery"), ui = object(report, "ui"), window = object(ui, "window");
+        JSONObject app = object(report, "app"), device = object(report, "device"), ui = object(report, "ui"), window = object(ui, "window");
         line(text, language.choose("App", "แอป", "App"),
                 app.optString("version_name") + language.choose(" · patches ", " · แพตช์ ", " · parches ") + app.optString("patches_version"));
         line(text, language.choose("Device", "อุปกรณ์", "Dispositivo"), device.optString("manufacturer") + " " + device.optString("model")
                 + " · Android " + device.optString("android_release"));
-        line(text, language.choose("BYD car", "รถ BYD", "Coche BYD"), byd == null
-                ? language.choose("not a BYD", "ไม่ใช่รถ BYD", "no es un BYD")
-                : byd.isNull("model_id") ? language.choose("model id unreadable", "อ่านรหัสรุ่นไม่ได้", "no se pudo leer el id de modelo")
-                : language.choose("model id ", "รหัสรุ่น ", "id de modelo ") + byd.optInt("model_id") + ("tested".equals(byd.optString("model_support"))
-                ? language.choose(" · tested", " · ทดสอบแล้ว", " · probado") : "reported".equals(byd.optString("model_support"))
-                ? language.choose(" · reported working", " · มีรายงานว่าใช้ได้", " · funciona según usuarios")
-                : language.choose(" · untested", " · ยังไม่ได้ทดสอบ", " · sin probar")));
-        String batteryText = report.isNull("battery") ? "–"
-                : !battery.optBoolean("enabled") ? language.choose("off", "ปิด", "desactivado")
-                : object(battery, "hybrid").optBoolean("on") ? language.choose("on · hybrid, levels only",
-                "เปิด · รถไฮบริด แสดงเฉพาะระดับ", "activado · híbrido, solo niveles")
-                : !battery.optBoolean("active") ? language.choose("on · no BYD vehicle system", "เปิด · ไม่พบระบบรถ BYD",
-                "activado · sin sistema de vehículo BYD")
-                : battery.isNull("soc") ? language.choose("on · waiting for data", "เปิด · รอข้อมูล", "activado · esperando datos")
-                : String.format(Locale.ROOT, language.choose("on · battery %.0f%%", "เปิด · แบต %.0f%%", "activado · batería %.0f%%"),
-                battery.optDouble("soc"));
-        line(text, language.choose("BYD battery", "แบตเตอรี่ BYD", "Batería BYD"), batteryText);
         String screen = window.isNull("decor_width_px") ? "–" : window.optInt("decor_width_px") + "×" + window.optInt("decor_height_px");
         if (window.optBoolean("multi_window")) screen += language.choose(" · split screen", " · แบ่งจอ", " · pantalla dividida");
         if (!ui.isNull("density_applied_dpi")) screen += " · " + ui.optInt("density_applied_dpi") + " dpi";
@@ -1273,31 +1167,16 @@ public final class ReportPatch {
         }
     }
 
-    /**
-     * The consent text, version 13: version 12 plus the music apps that are open or played last and whether they play, and the
-     * car's navigation and media volume. Version 12: version
-     * 11 plus the fuel level and range and what the car runs on. Version 11: version
-     * 10 plus the older MicroG-RE among the other apps. Version 10: version 9 plus the features Google turns on or off in Maps. Version 9: version 8 plus the setup state for Send to car (battery optimization of the app
-     * and MicroG-RE, the push token count and the newest one's age, the network type and whether it reaches the
-     * internet, the boot and sleep time). Version 8: version 7
-     * (headlight state) plus the BYD battery's drive summaries and Maps'
-     * battery-on-arrival forecasts. Version 6 dropped the app's name, which a patch option now sets: "the app", the
-     * patch developer, Google Maps as the other app, and the report screen's actual name.
-     */
+    /** What a report holds. In English for every language: this fork has no report server, so nothing is sent. */
     private static CharSequence consentText(Context context, AppLanguage.Language language) {
         SpannableStringBuilder text = new SpannableStringBuilder();
         String heading = language.choose("Send a problem report to the patch developer",
                 "ส่งรายงานปัญหาให้ผู้พัฒนาแพตช์", "Enviar un informe de problema al desarrollador del parche");
         text.append(heading);
         text.setSpan(new StyleSpan(Typeface.BOLD), 0, heading.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        text.append('\n').append(language.choose(
-                "Sent: app and patch versions, device and Android version, memory page size, the car platform (Android"
-                + " Automotive, car SDKs, system libraries), BYD model id and head unit software version, BYD battery"
-                + " with drive summaries (times, distance, speeds, energy, temperatures, climb), Maps' battery-on-arrival forecasts"
-                + " (with the distance and time left), A/C state, battery current, voltage and power, and the car's split of the trip energy,"
-                + " the fuel level and range, what the car runs on (electric, hybrid or fuel),"
-                + " headlight and window state, the car's navigation and media volume, the extra features' settings, which Maps features Google turned on or off, other apps that may interfere (Google Maps, Google Play"
-                + " services, the older MicroG-RE), which music apps are open, chosen for the card or played last and whether they play (no song names),"
+        text.append('\n').append("Sent: app and patch versions, device and Android version, memory page size, the car platform (Android"
+                + " Automotive, car SDKs, system libraries), head unit software version, window state, the extra features' settings, which Maps features Google turned on or off, other apps that may interfere (Google Maps, Google Play"
+                + " services, the older MicroG-RE),"
                 + " whether the app and Morphe MicroG are exempt from battery optimization, how many push tokens the app"
                 + " holds and how old the newest is (not the tokens), the network type and whether it reaches the internet (no"
                 + " Wi-Fi name or IP address), when the head unit booted and how long it slept, the app's own logs from the last 3 days at most, the warning and error lines the app's main"
@@ -1311,49 +1190,7 @@ public final class ReportPatch {
                 + " automatically. Your IP address is not stored with the report.\n"
                 + "Delete it any time in " + reportPlace(context, language) + ", or send the report ID through the project's"
                 + " GitHub Issues.\n"
-                + "Tap \"Send\" to agree.",
-                "ข้อมูลที่ส่ง: รุ่นแอปและแพตช์ รุ่นอุปกรณ์และ Android ขนาด memory page ระบบรถของเครื่อง (Android Automotive,"
-                + " SDK ของรถ, system library) รหัสรุ่นและเวอร์ชันซอฟต์แวร์ของรถ BYD สถานะ BYD battery พร้อมสรุปการขับ (เวลา ระยะทาง ความเร็ว พลังงาน อุณหภูมิ ทางขึ้นลง)"
-                + " ค่าแบตเมื่อถึงที่ Maps ทำนายระหว่างนำทาง (พร้อมระยะทางและเวลาที่เหลือ) สถานะแอร์ กระแส แรงดันและกำลังไฟของแบต และสัดส่วนพลังงานของทริปจากรถ"
-                + " ระดับน้ำมันและระยะที่วิ่งได้ด้วยน้ำมัน ชนิดพลังงานของรถ (ไฟฟ้า ไฮบริด หรือน้ำมัน)"
-                + " ไฟหน้า หน้าจอ ระดับเสียงนำทางและเสียงเพลงของรถ"
-                + " การตั้งค่าฟีเจอร์เสริม ฟีเจอร์ของ Maps ที่ Google เปิดหรือปิดไว้ แอปที่อาจรบกวน (Google Maps, Google Play services, MicroG-RE ตัวเก่า)"
-                + " แอปเพลงที่เปิดอยู่ ที่เลือกไว้ให้การ์ด หรือที่เล่นล่าสุด และกำลังเล่นหรือไม่ (ไม่มีชื่อเพลง)"
-                + " การยกเว้นการประหยัดแบตของแอปและ Morphe MicroG จำนวน push token ของแอปและอายุของอันล่าสุด (ไม่ส่งตัว token)"
-                + " ประเภทเครือข่ายและการเข้าถึงอินเทอร์เน็ต (ไม่มีชื่อ Wi-Fi หรือ IP) เวลาบูตและเวลาที่เครื่องหลับ บันทึกการทำงานของแอป"
-                + " ย้อนหลังไม่เกิน 3 วัน บรรทัดคำเตือนและข้อผิดพลาดใน log ระบบของ process หลักของแอป (รวมของโค้ด Maps"
-                + " ของ Google แม้ไม่ crash) ไฟล์ crash (ถ้ามี) พร้อมบรรทัดแบบเดียวกันของ process ที่ crash เหตุที่ process ของแอป"
-                + " ปิดครั้งล่าสุด (Android 11 ขึ้นไป) และข้อความที่คุณพิมพ์\n"
-                + "ตำแหน่ง พิกัด ลิงก์แผนที่ อีเมล VIN IP และเลขรหัสยาว ถูกลบออกบนเครื่องนี้แล้วก่อนแสดงด้านบน\n"
-                + "ใช้เพื่อแก้ปัญหาของแอปนี้เท่านั้น เก็บบน Cloudflare (อาจประมวลผลนอกประเทศไทย) 14 วันแล้วลบอัตโนมัติ"
-                + " ไม่บันทึก IP ไว้กับรายงาน\n"
-                + "ลบรายงานได้ทุกเมื่อที่ " + reportPlace(context, language) + " หรือแจ้งรหัสรายงานที่ GitHub Issues ของโปรเจกต์\n"
-                + "กด \"ส่ง\" เพื่อยินยอม",
-                "Se envía: versiones de la app y del parche, modelo del dispositivo y versión de Android, tamaño de página de"
-                + " memoria, la plataforma del coche (Android Automotive, SDK del coche, bibliotecas del sistema), id del"
-                + " modelo BYD y versión del software de la unidad, la batería BYD con resúmenes de conducción (tiempos,"
-                + " distancia, velocidades, energía, temperaturas, subida), las previsiones de batería al llegar de Maps"
-                + " (con la distancia y el tiempo restantes), estado del A/C, corriente, voltaje y potencia de la batería,"
-                + " y el reparto del consumo del viaje en el coche, el nivel de combustible y la autonomía, el tipo de"
-                + " energía del coche (eléctrico, híbrido o combustible), el estado de los faros y de la ventana de la app, el volumen de"
-                + " navegación y multimedia del coche, los ajustes"
-                + " de las funciones extra, qué funciones de Maps activó o desactivó Google, otras apps que puedan"
-                + " interferir (Google Maps, Google Play services, el MicroG-RE anterior), qué apps de música están"
-                + " abiertas, cuál elegiste para la tarjeta o cuál fue la última que sonó, y si están reproduciendo (sin nombres de canciones), si la app y Morphe MicroG están"
-                + " exentos de la optimización de batería, cuántos tokens de push guarda la app y cuánto tiempo tiene el"
-                + " más nuevo (no los tokens), el tipo de red y si llega a internet (sin nombre de Wi-Fi ni dirección IP),"
-                + " cuándo arrancó la unidad y cuánto durmió, los registros de la app de los últimos 3 días como máximo,"
-                + " las líneas de aviso y error que el proceso principal de la app escribió en el registro del sistema"
-                + " (incluido el código de Maps de Google, aunque no haya bloqueo), archivos de bloqueo (si los hay) con"
-                + " las mismas líneas del proceso bloqueado, por qué se cerraron por última vez los procesos de la app"
-                + " (Android 11 y versiones posteriores), y tu comentario.\n"
-                + "Las ubicaciones, coordenadas, enlaces de mapas, direcciones de correo, VIN, direcciones IP y números de"
-                + " ID largos se eliminaron en este dispositivo antes de mostrar la vista previa de arriba.\n"
-                + "El informe se usa solo para corregir esta app. Se guarda en Cloudflare (posiblemente fuera de Tailandia) 14 días"
-                + " y luego se borra automáticamente. Tu dirección IP no se guarda con el informe.\n"
-                + "Puedes borrarlo en cualquier momento en " + reportPlace(context, language) + ", o enviar el ID del"
-                + " informe en los GitHub Issues del proyecto.\n"
-                + "Toca \"Enviar\" para aceptar."));
+                + "Tap \"Send\" to agree.");
         return text;
     }
 

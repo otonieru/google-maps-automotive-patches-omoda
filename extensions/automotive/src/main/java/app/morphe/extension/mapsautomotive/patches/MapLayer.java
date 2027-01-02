@@ -1,6 +1,9 @@
 package app.morphe.extension.mapsautomotive.patches;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -9,6 +12,8 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import java.lang.ref.WeakReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Where our own views go on Maps' main screen (the speed and battery pill, the trip bar): under Maps' cards, so the
@@ -31,6 +36,8 @@ final class MapLayer {
     private static boolean otherIsFrame;
     private static String otherMaker;
 
+    private static final Pattern OWNER = Pattern.compile(", owner (\\S+) \\(uid"), KIND = Pattern.compile(", type (\\w+)");
+
     private MapLayer() {
     }
 
@@ -42,9 +49,9 @@ final class MapLayer {
     /** Whether [display], where Maps is {@link #elsewhere}, is a launcher's frame, not the instrument cluster. Asked once for a display. Main thread. */
     static boolean inFrame(Activity activity, Display display) {
         if (display.getDisplayId() != otherDisplay) {
-            otherIsFrame = ClusterMap.launcherFrame(activity, display);
+            otherIsFrame = launcherFrame(activity, display);
             otherDisplay = display.getDisplayId();
-            otherMaker = ClusterMap.maker(display);
+            otherMaker = maker(display);
             DisplayMetrics real = new DisplayMetrics();
             display.getRealMetrics(real);
             ReportLog.i(TAG, "Maps is " + (otherIsFrame ? "in a launcher's frame" : "on another display") + ": " + WindowRefreshPatch.describe(display)
@@ -110,6 +117,39 @@ final class MapLayer {
         } catch (Throwable error) {
             ReportLog.w(TAG, "Maps' " + HOLDER + " not looked up: our views stay on top of Maps' cards", error);
             return 0;
+        }
+    }
+
+    /**
+     * Whether [display] is a launcher's frame for Maps: one an installed app made. From Android 11 a display no longer says
+     * who made it: there one that is not for presentations, as the car's cluster is. Android's developer option for a second
+     * screen counts too, so a frame can be tried without a launcher.
+     */
+    static boolean launcherFrame(Context context, Display display) {
+        String kind = find(KIND, display);
+        if (kind == null) return (display.getFlags() & Display.FLAG_PRESENTATION) == 0;
+        return kind.equals("OVERLAY") || installedAppMade(context, display);
+    }
+
+    /** The package that made [display], null for the car's own displays and from Android 11. */
+    static String maker(Display display) {
+        return find(OWNER, display);
+    }
+
+    private static String find(Pattern pattern, Display display) {
+        Matcher matcher = pattern.matcher(String.valueOf(display));
+        return matcher.find() ? matcher.group(1) : null;
+    }
+
+    // The cluster's display belongs to the car's system, whether a screen of its own or one the system made. An app that
+    // Android does not let us look up counts as the system's: leaving out the right display would be worse.
+    private static boolean installedAppMade(Context context, Display display) {
+        String owner = find(OWNER, display);
+        if (owner == null) return false;
+        try {
+            return (context.getPackageManager().getApplicationInfo(owner, 0).flags & ApplicationInfo.FLAG_SYSTEM) == 0;
+        } catch (PackageManager.NameNotFoundException | RuntimeException error) {
+            return false;
         }
     }
 }

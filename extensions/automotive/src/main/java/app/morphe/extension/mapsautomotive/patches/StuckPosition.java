@@ -49,7 +49,7 @@ public final class StuckPosition {
     /** Restarts while the car stands at one place. */
     static final int MAX_RESTARTS = 3;
     /** m/s: up to here the car stands, by its own speed or by GPS; above the second one it has moved. */
-    private static final float CAR_STANDS = 0.05f, GPS_STANDS = 0.5f, CAR_MOVED = 0.3f, GPS_MOVED = 2f;
+    private static final float GPS_STANDS = 0.5f, GPS_MOVED = 2f;
     static final int NONE = 0, FAR = 1, RESTART = 2, NEAR = 3;
 
     // Maps' location thread.
@@ -233,15 +233,8 @@ public final class StuckPosition {
                 startArrowM = distanceM;
                 ReportLog.i(TAG, "first arrow after that start: " + distanceM + " m from GPS");
             }
-            float car = WheelSpeed.freshSpeed(now);
-            boolean stands, moved, noSpeed = Float.isNaN(car) && !fix.hasSpeed();
-            if (!Float.isNaN(car)) {
-                stands = Math.abs(car) <= CAR_STANDS;
-                moved = Math.abs(car) > CAR_MOVED;
-            } else {
-                stands = noSpeed || fix.getSpeed() <= GPS_STANDS;
-                moved = !noSpeed && fix.getSpeed() > GPS_MOVED;
-            }
+            boolean noSpeed = !fix.hasSpeed();
+            boolean stands = noSpeed || fix.getSpeed() <= GPS_STANDS, moved = !noSpeed && fix.getSpeed() > GPS_MOVED;
             if (stands && distanceM > farthestParkedM) farthestParkedM = distanceM;
             boolean on = SafeMode.on(SafeMode.STUCK_POSITION) && !broken;
             // Switched off, the distance is still noted for the report; nothing starts again.
@@ -324,7 +317,7 @@ public final class StuckPosition {
     private static Location goodStartFix() {
         Location fix = lastFix;
         if (fix == null || !good(fix, START_FIX_AGE_MS)) {
-            Location android = Utils.isContextSet() ? BydAltitude.lastGpsFix(Utils.getContext()) : null;
+            Location android = Utils.isContextSet() ? GpsFix.last(Utils.getContext()) : null;
             if (fix == null || android != null && android.getElapsedRealtimeNanos() > fix.getElapsedRealtimeNanos()) fix = android;
         }
         startFixAgeMs = fix != null ? Math.max(0, ageMs(fix)) : -1;

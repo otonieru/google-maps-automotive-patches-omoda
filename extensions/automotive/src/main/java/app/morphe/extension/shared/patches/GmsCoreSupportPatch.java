@@ -36,8 +36,6 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Locale;
 
-import app.morphe.extension.mapsautomotive.patches.BydBatteryPatch;
-import app.morphe.extension.mapsautomotive.patches.CarAdb;
 import app.morphe.extension.mapsautomotive.patches.M3;
 import app.morphe.extension.mapsautomotive.patches.MicroG;
 import app.morphe.extension.mapsautomotive.patches.MicroGNotice;
@@ -137,37 +135,6 @@ public class GmsCoreSupportPatch {
         MicroGReminders.setWhitelistReminder(context, false, "the dialog");
     }
 
-    // The BYD battery dialog. With the car's own ADB answering: "Do it now" runs the command there (CarAdb), "Later"
-    // closes; the command shows only if Do it now fails. Without it: the command, OK and "Don't show again" (for
-    // cars whose ADB cannot be reached).
-    private static void showBydBatteryDialog(Activity context, String reason, boolean carAdb) {
-        if (context.isFinishing() || context.isDestroyed()) return;
-        if (!carAdb) {
-            String message = reason + text(context,
-                    " บน BYD DiLink ตั้งจากหน้าจอไม่ได้ ให้สั่งครั้งเดียวผ่าน ADB:",
-                    " BYD DiLink has no screen for this. Run once over ADB:",
-                    " En BYD DiLink no hay pantalla para esto. Ejecuta una vez por ADB:") + "\n" + WHITELIST_COMMAND;
-            showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK", "Aceptar"), (dialog, id) -> { }, true);
-            return;
-        }
-        String withButton = reason + "\n\n" + text(context,
-                "กด ทำให้เลย เมื่อ Android ถามเรื่องการแก้ไขข้อบกพร่องผ่าน USB ให้ติ๊ก อนุญาตเสมอ แล้วกด อนุญาต",
-                "Tap Do it now. When Android asks \"Allow USB debugging?\", tick \"Always allow\" and tap Allow.",
-                "Toca Hacerlo ahora. Cuando Android pregunte \"¿Permitir depuración USB?\", marca \"Permitir siempre\" y toca Permitir.");
-        Utils.runOnMainThreadDelayed(() -> {
-            // Maps Car's Material 3 dialog: Later beside Do it now.
-            Dialog dialog = new M3.Builder(context)
-                    .setTitle(text(context, "ต้องตั้งค่า Morphe MicroG", "Morphe MicroG needs a setting", "Morphe MicroG necesita un ajuste"))
-                    .setMessage(withButton)
-                    .setPositiveButton(text(context, "ทำให้เลย", "Do it now", "Hacerlo ahora"),
-                            (shown, which) -> CarAdb.whitelist(context, GMS_CORE_PACKAGE_NAME, WHITELIST_COMMAND))
-                    .setNegativeButton(text(context, "ไว้ทีหลัง", "Later", "Más tarde"), null)
-                    .setCancelable(true)
-                    .create();
-            Utils.showDialog(context, dialog, true, null);
-        }, 100);
-    }
-
     // [onShown]: run when the dialog is on screen (possibly again after the app comes back), or null.
     // [offerDontShow]: a "Don't show again" button too (the battery whitelist reminder).
     private static void showDialog(Activity context,
@@ -251,24 +218,12 @@ public class GmsCoreSupportPatch {
                                     + " may not work.",
                             "Morphe MicroG no está en la lista blanca de batería, así que la ubicación puede dejar de"
                                     + " actualizarse y Enviar al coche puede no funcionar.");
-                    // On a BYD the system's dialog opens but does not whitelist MicroG-RE (DiLink 3): only the ADB
-                    // command does. When the car's own ADB answers (owners turn on its wireless ADB to install), the
-                    // dialog offers to run it there; otherwise it shows the command and the button only closes. Other
-                    // cars get the system's dialog and the command.
-                    if (BydBatteryPatch.isByd()) {
-                        Utils.runOnBackgroundThread(() -> {
-                            boolean carAdb = CarAdb.portOpen();
-                            Logger.printInfo(() -> "Car's ADB on port 5555: " + (carAdb ? "answers" : "closed"));
-                            Utils.runOnMainThread(() -> showBydBatteryDialog(context, reason, carAdb));
-                        });
-                    } else {
-                        String message = reason + text(context,
-                                " กด เปิดหน้าตั้งค่า แล้วอนุญาต หรือสั่งครั้งเดียวผ่าน ADB:",
-                                " Tap Open settings and allow it, or run once over ADB:",
-                                " Toca Abrir ajustes y permite el acceso, o ejecuta una vez por ADB:") + "\n" + WHITELIST_COMMAND;
-                        showBatteryOptimizationDialog(context, message, text(context, "เปิดหน้าตั้งค่า", "Open settings", "Abrir ajustes"),
-                                (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context), true);
-                    }
+                    String message = reason + text(context,
+                            " กด เปิดหน้าตั้งค่า แล้วอนุญาต หรือสั่งครั้งเดียวผ่าน ADB:",
+                            " Tap Open settings and allow it, or run once over ADB:",
+                            " Toca Abrir ajustes y permite el acceso, o ejecuta una vez por ADB:") + "\n" + WHITELIST_COMMAND;
+                    showBatteryOptimizationDialog(context, message, text(context, "เปิดหน้าตั้งค่า", "Open settings", "Abrir ajustes"),
+                            (dialog, id) -> openGmsCoreDisableBatteryOptimizationsIntent(context), true);
                     return;
                 }
             }
@@ -283,20 +238,13 @@ public class GmsCoreSupportPatch {
                     if (SharedSettings.GMS_CORE_BATTERY_OPTIMIZATION_DIALOG.get()) {
                         String message = text(context,
                                 "Morphe MicroG ไม่ได้ทำงานเบื้องหลัง แอปนี้จึงใช้บัญชี Google และตำแหน่งไม่ได้"
-                                        + " เปิด Morphe MicroG หนึ่งครั้ง และปิด Morphe MicroG ใน BYD Disable Autostart",
+                                        + " เปิด Morphe MicroG หนึ่งครั้ง",
                                 "Morphe MicroG is not running in the background, so this app cannot use the Google account or"
-                                        + " location. Open Morphe MicroG once, and turn it off in BYD Disable Autostart.",
+                                        + " location. Open Morphe MicroG once.",
                                 "Morphe MicroG no se está ejecutando en segundo plano, así que esta app no puede usar la"
-                                        + " cuenta de Google ni la ubicación. Abre Morphe MicroG una vez y desactívalo en"
-                                        + " BYD Disable Autostart.");
-                        // A head unit seldom has a browser for the guide's page: on a BYD the button only closes.
-                        if (BydBatteryPatch.isByd()) {
-                            showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK", "Aceptar"), (dialog, id) -> { }, false);
-                        } else {
-                            checkIfDontKillMyAppSupportsManufacturer();
-                            showBatteryOptimizationDialog(context, message, text(context, "เปิดคู่มือ", "Open the guide", "Abrir la guía"),
-                                    (dialog, id) -> openDontKillMyApp(context), false);
-                        }
+                                        + " cuenta de Google ni la ubicación. Abre Morphe MicroG una vez.");
+                        // A head unit seldom has a browser for a guide's page: the button only closes.
+                        showBatteryOptimizationDialog(context, message, text(context, "ตกลง", "OK", "Aceptar"), (dialog, id) -> { }, false);
                     }
                 }
             } finally {
@@ -387,48 +335,6 @@ public class GmsCoreSupportPatch {
                     "This system can't open that setting. Use the ADB command instead.",
                     "Este sistema no puede abrir ese ajuste. Usa el comando ADB en su lugar."));
         }
-    }
-
-    private static void checkIfDontKillMyAppSupportsManufacturer() {
-        Utils.runOnBackgroundThread(() -> {
-            try {
-                final long start = System.currentTimeMillis();
-                HttpURLConnection connection = Requester.getConnectionFromRoute(
-                        DONT_KILL_MY_APP_URL, DONT_KILL_MY_APP_MANUFACTURER_API, BUILD_MANUFACTURER);
-                connection.setConnectTimeout(5000);
-                connection.setReadTimeout(5000);
-
-                final boolean supported = connection.getResponseCode() == 200;
-                Logger.printInfo(() -> "Manufacturer is " + (supported ? "" : "NOT ")
-                        + "listed on DontKillMyApp: " + BUILD_MANUFACTURER
-                        + " fetch took: " + (System.currentTimeMillis() - start) + "ms");
-                DONT_KILL_MY_APP_MANUFACTURER_SUPPORTED = supported;
-            } catch (Exception ex) {
-                Logger.printInfo(() -> "Could not check if manufacturer is listed on DontKillMyApp: "
-                        + BUILD_MANUFACTURER, ex);
-                DONT_KILL_MY_APP_MANUFACTURER_SUPPORTED = null;
-            }
-        });
-    }
-
-    private static void openDontKillMyApp(Activity activity) {
-        final Boolean manufacturerSupported = DONT_KILL_MY_APP_MANUFACTURER_SUPPORTED;
-
-        String manufacturerPageToOpen;
-        if (manufacturerSupported == null) {
-            // Fetch has not completed yet. Only happens on extremely slow internet connections
-            // and the user spends less than 1 second reading what's on screen.
-            // Instead of waiting for the fetch (which may time out),
-            // open the website without a vendor.
-            manufacturerPageToOpen = "";
-        } else if (manufacturerSupported) {
-            manufacturerPageToOpen = BUILD_MANUFACTURER;
-        } else {
-            // No manufacturer specific page exists. Open the general page.
-            manufacturerPageToOpen = "general";
-        }
-
-        open(activity, DONT_KILL_MY_APP_URL + manufacturerPageToOpen + DONT_KILL_MY_APP_NAME_PARAMETER);
     }
 
     /**

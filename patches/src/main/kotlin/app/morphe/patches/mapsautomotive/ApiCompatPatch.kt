@@ -993,6 +993,34 @@ internal fun BytecodePatchContext.guardCarPower() {
     apiCompatLogger.info("Power policy listener $listener: no filter without the car's power manager")
 }
 
+// Fork: CarPropertyManager.getCarPropertyConfig(int) is from Android 11. Maps 26.11 calls it from its embedded service's
+// onCreate for each car sensor, so an Omoda (Android Automotive on Android 10) crashed at each start with
+// NoSuchMethodError. Each call goes to ApiCompat.getCarPropertyConfig, and its result is cast back to the config's type.
+private const val CAR_PROPERTY_CONFIG = "Landroid/car/hardware/CarPropertyConfig;"
+private const val GET_CAR_PROPERTY_CONFIG =
+    "Landroid/car/hardware/property/CarPropertyManager;->getCarPropertyConfig(I)$CAR_PROPERTY_CONFIG"
+private val getCarPropertyConfigReference =
+    ImmutableMethodReference(API_COMPAT_CLASS, "getCarPropertyConfig", listOf("Ljava/lang/Object;", "I"), "Ljava/lang/Object;")
+
+internal fun BytecodePatchContext.replaceCarPropertyConfig() {
+    val users = mapsMethodsWhere { memberKey(it) == GET_CAR_PROPERTY_CONFIG }
+    if (users.isEmpty()) throw PatchException("Maps does not read the car's property configurations")
+    requireApiCompatMethods(listOf(getCarPropertyConfigReference))
+    users.forEach { original ->
+        val method = mutableMethodOf(original)
+        val calls = original.implementation!!.instructions.toList().withIndex()
+            .filter { memberKey(it.value) == GET_CAR_PROPERTY_CONFIG }.map { it.index }
+        calls.sortedDescending().forEach { index ->
+            val code = method.implementation!!.instructions
+            val result = code.getOrNull(index + 1)?.takeIf { it.opcode == Opcode.MOVE_RESULT_OBJECT && it.location.labels.isEmpty() }
+                ?: throw PatchException("Unexpected use of the car's property configuration in $original at $index")
+            method.addInstruction(index + 2, "check-cast v${(result as OneRegisterInstruction).registerA}, $CAR_PROPERTY_CONFIG")
+            method.replaceInstruction(index, staticCall(method.implementation!!.instructions[index], getCarPropertyConfigReference))
+        }
+        apiCompatLogger.info("Car property configurations in $original: ${calls.size} calls also work on Android 10")
+    }
+}
+
 private fun Instruction.fieldReference() = (this as? ReferenceInstruction)?.reference as? FieldReference
 
 // Maps' Application onCreate (EmbeddedBaseGoogleMapsApplication) disables the receivers of its main
