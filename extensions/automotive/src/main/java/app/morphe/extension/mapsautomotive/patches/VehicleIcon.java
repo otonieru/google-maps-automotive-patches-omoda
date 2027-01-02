@@ -111,12 +111,10 @@ public final class VehicleIcon {
     private static volatile Choice chosen;
     /** Google's own switch at Maps' last read, null before it. */
     private static volatile Boolean mapsFlag;
-    /** What the first map of this process was told: Maps keeps it, so an icon needs a restart when it was false. Null before. */
-    private static volatile Boolean firstAnswer;
-    /** Where the icon was chosen, while its model is made or downloaded and Maps then has to restart. Main thread. */
+    /** Where the icon was chosen, until it is known whether Maps shows it without a restart. Main thread. */
     private static WeakReference<Activity> restartHost;
     private static long restartAskedAt;
-    private static final long RESTART_ASK_MS = 90_000, RESTART_ASK_DELAY_MS = 2_500;
+    private static final long RESTART_ASK_MS = 90_000, RESTART_ASK_DELAY_MS = 4_000;
     /** Above this zoom Maps keeps the icon's size; here it grows on, by this much for each zoom level, up to MOST_GROWTH. */
     private static final float GROWS_FROM = 16f, GROWTH = 0.2f, MOST_GROWTH = 1.6f;
     /** The display size chosen in Settings for an app context that does not have it; 0 when there is none. */
@@ -136,12 +134,6 @@ public final class VehicleIcon {
 
     /** Injection point: Google's switch for the vehicle icon, [maps] is its value. */
     public static boolean flag(boolean maps) {
-        boolean answer = answer(maps);
-        if (firstAnswer == null) firstAnswer = answer;
-        return answer;
-    }
-
-    private static boolean answer(boolean maps) {
         mapsFlag = maps;
         try {
             if (!SafeMode.on(SafeMode.VEHICLE_ICON)) return maps;
@@ -402,7 +394,7 @@ public final class VehicleIcon {
         noModels.set(0);
         ReportLog.i(TAG, "vehicle icon set to " + name(choice.icon) + " (saved " + saved + ")");
         // Without the model the maps start again when it is there.
-        restartHost = needsRestart(activity) ? new WeakReference<>(activity) : null;
+        restartHost = wanted(activity) ? new WeakReference<>(activity) : null;
         restartAskedAt = SystemClock.elapsedRealtime();
         if (wanted(activity) && !VehicleModels.ready(activity)) VehicleModels.prepare(activity.getApplicationContext());
         else if (SafeMode.on(SafeMode.VEHICLE_ICON)) {
@@ -420,12 +412,10 @@ public final class VehicleIcon {
         ReportBuilder.saveSnapshot(activity.getApplicationContext(), true);
     }
 
-    // Maps reads its switch for icons once, at its start: the first icon after the arrow shows only after a restart.
-    private static boolean needsRestart(Context context) {
-        return wanted(context) && !Boolean.TRUE.equals(firstAnswer);
-    }
-
-    /** Once the model is there: Maps gets a moment to show it without a restart first. Main thread. */
+    /**
+     * Once the model is there. The first icon after the arrow showed only after a restart of Maps (seen on the Omoda), a
+     * later one at once: Maps gets a moment, and the owner is asked when no model is on the map then. Main thread.
+     */
     private static void askRestart() {
         WeakReference<Activity> host = restartHost;
         restartHost = null;
@@ -434,7 +424,7 @@ public final class VehicleIcon {
 
     // Only soon after the choice: later the driver is busy with something else.
     private static void askRestart(Activity activity) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !needsRestart(activity)
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !wanted(activity)
                 || SystemClock.elapsedRealtime() - restartAskedAt > RESTART_ASK_MS || shown()) return;
         AppLanguage.Language language = UiDensityPatch.language(activity);
         new M3.Builder(activity)
@@ -485,7 +475,6 @@ public final class VehicleIcon {
                 .put("chosen", name(choice(context).icon))
                 .put("maps_flag", mapsFlag != null ? mapsFlag : JSONObject.NULL)
                 .put("used", used)
-                .put("first_answer", firstAnswer != null ? firstAnswer : JSONObject.NULL)
                 .put("step", step(context, maps.length() > 0, shown))
                 .put("load_error", loadError != null ? loadError : JSONObject.NULL)
                 .put("read_error", readError != null ? readError : JSONObject.NULL)
